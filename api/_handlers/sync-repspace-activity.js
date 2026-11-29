@@ -8,7 +8,11 @@
 //   2. Senate roll calls: same, from the official senate.gov XML. Each
 //      senator in the XML is matched by the LIS member id that senate.gov
 //      prints, mapped to a bioguide id through the public congress-legislators
-//      dataset (id.lis), with state plus accent-free last name as a fallback.
+//      dataset (id.lis). State plus accent-free last name is a fallback only
+//      for a senator the dataset has no LIS id for yet. A row whose LIS id
+//      belongs to someone else is never matched by name, so a former senator's
+//      votes cannot land on a successor with the same last name. If the
+//      dataset cannot be read, the Senate crawl waits for the next run.
 //      Matching by last name alone missed Sen. Ben Ray Lujan (senate.gov
 //      writes "Lujan", our record "Luján"), so his page showed no attendance.
 //   3. Wall posts: for the members whose wall is stalest, pulls their most
@@ -82,7 +86,8 @@ function foldName(s) {
 
 // LIS member id (senate.gov's own senator id, "S409") to bioguide id, from the
 // public congress-legislators dataset. Only active senators on file here are
-// kept. If the dataset cannot be fetched, the name fallback still runs.
+// kept. An empty map means the dataset could not be read; the Senate crawl
+// then skips the run (see crawlSenateVotes).
 async function loadLisMap(byId) {
   const out = new Map();
   try {
@@ -174,6 +179,15 @@ async function crawlHouseVotes(members, maxVotes, left) {
 
 async function crawlSenateVotes(members, maxVotes, left) {
   const cursorKey = `senate_${CONGRESS}_${SESSION}_${SENATE_CURSOR_VERSION}`;
+  // Without the LIS map a row could only be matched by name, and a name cannot
+  // tell a senator from a predecessor with the same last name in the same
+  // state. Skip this run instead: nothing is zeroed and the cursor stays put,
+  // so the next run reads the same votes with the map.
+  const lisMap = await loadLisMap(members.byId);
+  if (lisMap.size === 0) {
+    return { processed: 0, cursor: await getCursor(cursorKey), recount: false, lisIds: 0, skipped: "congress-legislators LIS ids unavailable" };
+  }
+  const hasLisId = new Set(lisMap.values());
   const recount = !(await hasCursor(cursorKey));
   if (recount) {
     // One time: zero the Senate counters and recount the session from vote 1.
@@ -184,7 +198,6 @@ async function crawlSenateVotes(members, maxVotes, left) {
       WHERE bioguide_id IN (SELECT bioguide_id FROM rs_members WHERE chamber = 'senate')`;
     await setCursor(cursorKey, 0);
   }
-  const lisMap = await loadLisMap(members.byId);
   let cursor = await getCursor(cursorKey);
   let processed = 0;
   let unmatched = 0;
@@ -206,12 +219,15 @@ async function crawlSenateVotes(members, maxVotes, left) {
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
     for (const b of blocks) {
       // A senator who has left the Senate is not active here and stays
-      // unmatched: their votes are not credited to anyone else.
+      // unmatched: their votes are not credited to anyone else. The name
+      // fallback applies only to a senator with no LIS id in the dataset; if
+      // the senator found by name has one, this row's different LIS id means
+      // the row is another person.
       let id = lisMap.get(tag(b, "lis_member_id")) || null;
       if (id) byLis++;
       else {
-        id = members.senateByStateLast.get(`${tag(b, "state")}|${foldName(decode(tag(b, "last_name")))}`) || null;
-        if (id) byName++;
+        const named = members.senateByStateLast.get(`${tag(b, "state")}|${foldName(decode(tag(b, "last_name")))}`) || null;
+        if (named && !hasLisId.has(named)) { id = named; byName++; }
       }
       if (!id) { unmatched++; continue; }
       addDelta(deltas, id, tag(b, "vote_cast"), voteDate);
