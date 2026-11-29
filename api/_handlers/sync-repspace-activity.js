@@ -5,7 +5,16 @@
 //   1. House roll calls: walks forward from a cursor through the same
 //      Congress.gov house-vote endpoints the Roll Calls tab reads, and
 //      accumulates per member counters into rs_stats.
-//   2. Senate roll calls: same, from the official senate.gov XML.
+//   2. Senate roll calls: same, from the official senate.gov XML. Each
+//      senator in the XML is matched by the LIS member id that senate.gov
+//      prints, mapped to a bioguide id through the public congress-legislators
+//      dataset (id.lis). State plus accent-free last name is a fallback only
+//      for a senator the dataset has no LIS id for yet. A row whose LIS id
+//      belongs to someone else is never matched by name, so a former senator's
+//      votes cannot land on a successor with the same last name. If the
+//      dataset cannot be read, the Senate crawl waits for the next run.
+//      Matching by last name alone missed Sen. Ben Ray Lujan (senate.gov
+//      writes "Lujan", our record "Luján"), so his page showed no attendance.
 //   3. Wall posts: for the members whose wall is stalest, pulls their most
 //      recently sponsored legislation from Congress.gov. Titles verbatim,
 //      source_url on every row (enforced NOT NULL by the schema). Nothing
@@ -13,7 +22,17 @@
 //
 // Cursors live in rs_state, so each run picks up where the last stopped and
 // the crawl fits Vercel's 60 second function cap no matter how far behind it
-// is. Manual runs can push harder: ?houseVotes=20&senateVotes=20&walls=40.
+// is. The cursor is saved after every roll call, so a run cut off mid-crawl
+// never counts a vote twice. Manual runs can push harder:
+// ?houseVotes=20&senateVotes=200&walls=40.
+//
+// Senate recount (2026-11-29): the Senate crawl read 6 roll calls a day and
+// fell behind; on 2026-11-29 it stood at vote 102 of the session (April 23,
+// 2026) while senate.gov listed 279. The Senate cursor moved to a new key
+// (SENATE_CURSOR_VERSION). The first run that finds no row for that key zeroes
+// the Senate vote counters once and recounts the session from vote 1 with LIS
+// matching, up to SENATE_DEFAULT_VOTES a run, so every senator is counted the
+// same way. Pages state the date the count runs through while it catches up.
 //
 // Requires CONGRESS_API_KEY. Reached only through api/cron.js (CRON_SECRET).
 // =============================================================================
@@ -24,6 +43,10 @@ const CONGRESS_API_KEY = process.env.CONGRESS_API_KEY;
 const CONGRESS = 119;
 const SESSION = 2;
 const TIME_BUDGET_MS = 40_000;
+const SENATE_DEFAULT_VOTES = 100;
+const SENATE_MAX_VOTES = 300;
+const SENATE_CURSOR_VERSION = "lis";
+const LEGISLATORS_URL = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
 const SENATE_HEADERS = { "User-Agent": "CheckYourRepresentative.com civic education (info@checkyourrepresentative.com)" };
 
 export default async function handler(req, res) {
@@ -38,7 +61,7 @@ export default async function handler(req, res) {
     const members = await loadMembers();
 
     const houseCap = cap(req.query.houseVotes, 6);
-    const senateCap = cap(req.query.senateVotes, 6);
+    const senateCap = cap(req.query.senateVotes, SENATE_DEFAULT_VOTES, SENATE_MAX_VOTES);
     const wallCap = cap(req.query.walls, 20);
 
     const house = await crawlHouseVotes(members, houseCap, left);
@@ -51,9 +74,32 @@ export default async function handler(req, res) {
   }
 }
 
-function cap(v, dflt) {
+function cap(v, dflt, max = 50) {
   const n = parseInt(v, 10);
-  return Number.isFinite(n) ? Math.min(50, Math.max(0, n)) : dflt;
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : dflt;
+}
+
+// Accent-free, lower case: senate.gov writes "Lujan" where our record has "Luján".
+function foldName(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+// LIS member id (senate.gov's own senator id, "S409") to bioguide id, from the
+// public congress-legislators dataset. Only active senators on file here are
+// kept. An empty map means the dataset could not be read; the Senate crawl
+// then skips the run (see crawlSenateVotes).
+async function loadLisMap(byId) {
+  const out = new Map();
+  try {
+    const r = await fetch(LEGISLATORS_URL, { headers: { "User-Agent": "CheckYourRepresentative/1.0 (checkyourrepresentative.com)" } });
+    if (!r.ok) return out;
+    for (const p of await r.json()) {
+      const lis = p.id?.lis;
+      const bio = p.id?.bioguide;
+      if (lis && bio && byId.get(bio)?.chamber === "senate") out.set(lis, bio);
+    }
+  } catch {}
+  return out;
 }
 
 async function loadMembers() {
@@ -67,7 +113,7 @@ async function loadMembers() {
       // Senate XML carries names, not bioguide ids. state+last name is
       // unique in the current Senate; an ambiguous key gets dropped rather
       // than guessed.
-      const key = `${r.state}|${(r.last_name || "").toLowerCase()}`;
+      const key = `${r.state}|${foldName(r.last_name)}`;
       senateByStateLast.set(key, senateByStateLast.has(key) ? null : r.bioguide_id);
     }
   }
@@ -75,6 +121,11 @@ async function loadMembers() {
 }
 
 // ---- cursors ----
+
+async function hasCursor(key) {
+  const r = await sql`SELECT 1 FROM rs_state WHERE key = ${key}`;
+  return r.length > 0;
+}
 
 async function getCursor(key) {
   const r = await sql`SELECT value FROM rs_state WHERE key = ${key}`;
@@ -117,20 +168,41 @@ async function crawlHouseVotes(members, maxVotes, left) {
     }
     await applyDeltas(deltas);
     cursor = next;
+    await setCursor(cursorKey, cursor);
     processed++;
   }
 
-  await setCursor(cursorKey, cursor);
   return { processed, cursor, unmatchedRows: skipped.length };
 }
 
 // ---- senate ----
 
 async function crawlSenateVotes(members, maxVotes, left) {
-  const cursorKey = `senate_${CONGRESS}_${SESSION}`;
+  const cursorKey = `senate_${CONGRESS}_${SESSION}_${SENATE_CURSOR_VERSION}`;
+  // Without the LIS map a row could only be matched by name, and a name cannot
+  // tell a senator from a predecessor with the same last name in the same
+  // state. Skip this run instead: nothing is zeroed and the cursor stays put,
+  // so the next run reads the same votes with the map.
+  const lisMap = await loadLisMap(members.byId);
+  if (lisMap.size === 0) {
+    return { processed: 0, cursor: await getCursor(cursorKey), recount: false, lisIds: 0, skipped: "congress-legislators LIS ids unavailable" };
+  }
+  const hasLisId = new Set(lisMap.values());
+  const recount = !(await hasCursor(cursorKey));
+  if (recount) {
+    // One time: zero the Senate counters and recount the session from vote 1.
+    // The cursor row is written in the same step, so this never repeats.
+    await sql`
+      UPDATE rs_stats SET votes_total = 0, votes_cast = 0, votes_missed = 0,
+        yes_votes = 0, no_votes = 0, present_votes = 0, last_vote_date = NULL, updated_at = now()
+      WHERE bioguide_id IN (SELECT bioguide_id FROM rs_members WHERE chamber = 'senate')`;
+    await setCursor(cursorKey, 0);
+  }
   let cursor = await getCursor(cursorKey);
   let processed = 0;
   let unmatched = 0;
+  let byLis = 0;
+  let byName = 0;
 
   while (processed < maxVotes && left() > 8000) {
     const next = cursor + 1;
@@ -146,18 +218,27 @@ async function crawlSenateVotes(members, maxVotes, left) {
     const deltas = new Map();
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
     for (const b of blocks) {
-      const key = `${tag(b, "state")}|${decode(tag(b, "last_name")).toLowerCase()}`;
-      const id = members.senateByStateLast.get(key);
+      // A senator who has left the Senate is not active here and stays
+      // unmatched: their votes are not credited to anyone else. The name
+      // fallback applies only to a senator with no LIS id in the dataset; if
+      // the senator found by name has one, this row's different LIS id means
+      // the row is another person.
+      let id = lisMap.get(tag(b, "lis_member_id")) || null;
+      if (id) byLis++;
+      else {
+        const named = members.senateByStateLast.get(`${tag(b, "state")}|${foldName(decode(tag(b, "last_name")))}`) || null;
+        if (named && !hasLisId.has(named)) { id = named; byName++; }
+      }
       if (!id) { unmatched++; continue; }
       addDelta(deltas, id, tag(b, "vote_cast"), voteDate);
     }
     await applyDeltas(deltas);
     cursor = next;
+    await setCursor(cursorKey, cursor);
     processed++;
   }
 
-  await setCursor(cursorKey, cursor);
-  return { processed, cursor, unmatchedRows: unmatched };
+  return { processed, cursor, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
 }
 
 // senate.gov dates look like "January 3, 2026, 12:00 PM"; keep just the date.

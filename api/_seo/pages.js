@@ -560,27 +560,35 @@ export async function urlInventory() {
     summarizedBills().catch(() => []),
   ]);
   const today = isoDate(new Date());
+  const latest = (dates) => dates.filter(Boolean).sort().pop() || null;
+  const memberMod = (m) => isoDate(m.stats_at) || isoDate(m.synced_at) || today;
+  const billMod = (b) =>
+    // The page changes when Congress acts or when its breakdown is written,
+    // whichever came later. Using only the action date hid bills summarized
+    // after an IndexNow run from every later run.
+    latest([isoDate(b.action_date), isoDate(b.generated_at)]) || today;
+  // Index and state pages list member and bill data, so they change when the
+  // newest of those changes, not on every request. They used to read today's
+  // date on every fetch, which tells search engines nothing.
+  const allMembersMod = latest(members.map(memberMod));
+  const allBillsMod = latest(bills.map(billMod));
   const urls = STATIC_URLS.map(([p, freq, pri]) => ({
     loc: ORIGIN + p, changefreq: freq, priority: pri,
-    lastmod: (p === "/congress" || p === "/bills") ? today : null,
+    lastmod: p === "/congress" ? allMembersMod : p === "/bills" ? allBillsMod : null,
   }));
   const states = [...new Set(members.map((m) => m.state))].filter((c) => STATES[c])
     .sort((a, b) => stateSlug(a).localeCompare(stateSlug(b)));
-  for (const c of states) urls.push({ loc: ORIGIN + statePath(c), changefreq: "weekly", priority: "0.7", lastmod: today });
-  for (const m of members) {
+  for (const c of states) {
     urls.push({
-      loc: ORIGIN + `/rep/${memberSlug(m)}`, changefreq: "daily", priority: "0.8",
-      lastmod: isoDate(m.stats_at) || isoDate(m.synced_at) || today,
+      loc: ORIGIN + statePath(c), changefreq: "weekly", priority: "0.7",
+      lastmod: latest(members.filter((m) => m.state === c).map(memberMod)) || today,
     });
   }
+  for (const m of members) {
+    urls.push({ loc: ORIGIN + `/rep/${memberSlug(m)}`, changefreq: "daily", priority: "0.8", lastmod: memberMod(m) });
+  }
   for (const b of bills) {
-    urls.push({
-      loc: ORIGIN + billPath(b.id), changefreq: "weekly", priority: "0.6",
-      // The page changes when Congress acts or when its breakdown is written,
-      // whichever came later. Using only the action date hid bills summarized
-      // after an IndexNow run from every later run.
-      lastmod: [isoDate(b.action_date), isoDate(b.generated_at)].filter(Boolean).sort().pop() || today,
-    });
+    urls.push({ loc: ORIGIN + billPath(b.id), changefreq: "weekly", priority: "0.6", lastmod: billMod(b) });
   }
   return urls;
 }
