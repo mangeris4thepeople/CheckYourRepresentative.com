@@ -20,14 +20,16 @@
 const ORIGIN = "https://www.checkyourrepresentative.com";
 const SITE = "CheckYourRepresentative.com";
 
+// Titles fit 60 characters and descriptions 155, the same limits the
+// server-rendered pages use (api/_seo/util.js). The " | " + SITE suffix is
+// added only where the title still fits with it.
 export const ROUTE_META = {
   home: {
     path: "/",
-    title: "Check Your Representative | How Your Member of Congress Votes and Who Funds Them",
+    title: "Check Your Representative: How Congress Votes, Who Funds It",
     description:
-      "Find your representative by address, see exactly how your member of Congress votes " +
-      "and who funds them, and cast your own position on the bills in front of Congress " +
-      "right now. No spin, just the record.",
+      "Find your representative by address, see how your member of Congress votes and who " +
+      "funds them, and cast your position on bills. No spin, just the record.",
   },
   profile: {
     path: "/?tab=profile",
@@ -53,21 +55,21 @@ export const ROUTE_META = {
   },
   matrix: {
     path: "/accountability",
-    title: `Accountability Matrix: Do Their Votes Match Their District | ${SITE}`,
+    title: "Accountability Matrix: Do Their Votes Match Their District",
     description:
       "District by district, see whether each representative's votes in Washington " +
       "match what their constituents actually wanted.",
   },
   rollcalls: {
     path: "/roll-calls",
-    title: `Roll Call Votes: How Every Member of Congress Voted | ${SITE}`,
+    title: "Roll Call Votes: How Every Member of Congress Voted",
     description:
       "Every recorded House vote, shown next to how constituents said they wanted their " +
-      "representative to vote, so no one waits on a press release for the outcome.",
+      "representative to vote, so no one waits on a press release for the result.",
   },
   followthemoney: {
     path: "/follow-the-money",
-    title: `Follow the Money: Campaign Donors and Public Spending | ${SITE}`,
+    title: "Follow the Money: Campaign Donors and Public Spending",
     description:
       "Campaign money, top donors, NGO funding, Social Security, Medicaid, SNAP, and the " +
       "Money Map: six public money flows on one county level map.",
@@ -116,7 +118,7 @@ export const ROUTE_META = {
   },
   landing: {
     path: "/welcome",
-    title: `See How Your Member of Congress Votes | ${SITE}`,
+    title: "See How Your Member of Congress Votes",
     description:
       "See how your member of Congress votes, who funds them, and who benefits. Enter " +
       "your address and check the record.",
