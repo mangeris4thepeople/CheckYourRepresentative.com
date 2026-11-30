@@ -119,15 +119,20 @@ ${cta("Do not know your district?", "Enter your address in the tool and it finds
 // =============================================================================
 // Delegate and Resident Commissioner seats. Every sentence below is taken
 // from the House Rules and Manual for the 119th Congress (Rule III, clause 3,
-// sections 675 and 676), published by the Government Publishing Office.
+// sections 675 and 676, and Rule XVIII, clause 6(h), section 985), published
+// by the Government Publishing Office. The Puerto Rico line states only the
+// four-year term under the 1917 Act (48 U.S.C. 891); an earlier law first
+// provided for a Resident Commissioner, so the page does not say the 1917
+// Act established the office.
 const HOUSE_MANUAL_RULE_III = "https://www.govinfo.gov/content/pkg/HMAN-119/pdf/HMAN-119-pg404.pdf";
+const HOUSE_MANUAL_RULE_XVIII = "https://www.govinfo.gov/content/pkg/HMAN-119/pdf/HMAN-119-pg825.pdf";
 const SEAT_OFFICE = {
   DC: "The office of Delegate from the District of Columbia was established by Public Law 91-405.",
   GU: "The office of Delegate from Guam was established by Public Law 92-271.",
   VI: "The office of Delegate from the Virgin Islands was established by Public Law 92-271.",
   AS: "The office of Delegate from American Samoa was established by Public Law 95-556 and was first filled by the general federal election of 1980.",
   MP: "The office of Delegate from the Commonwealth of the Northern Mariana Islands was established by Public Law 110-229.",
-  PR: "The office of Resident Commissioner was established, with a four-year term, by the Act of March 2, 1917 (48 U.S.C. 891).",
+  PR: "The Resident Commissioner from Puerto Rico serves a four-year term under the Act of March 2, 1917 (48 U.S.C. 891).",
 };
 
 function seatRulesSection(code) {
@@ -137,12 +142,13 @@ function seatRulesSection(code) {
   const role = pr ? "Resident Commissioner" : "Delegate";
   const floor = pr
     ? "The privileges of the floor with the right to debate were extended to Resident Commissioners in the 60th Congress."
-    : "On the House floor a Delegate may debate and may make any motion that a Member may make except the motion to reconsider, but the law forbids a Delegate to vote. A Delegate's rights in parliamentary matters are not limited to legislation affecting the Delegate's own territory.";
+    : "On the House floor a Delegate may debate and may make any motion that a Member may make except the motion to reconsider, but the law forbids a Delegate to vote in the House. A Delegate's rights in parliamentary matters are not limited to legislation affecting the Delegate's own territory.";
   return `<section class="card"><h2>How the ${role} seat works</h2>
 <div class="prose"><p>${esc(office)}</p>
 <p>Under House Rule III, each Delegate and the Resident Commissioner is elected to serve on standing committees in the same manner as Members and has the same powers and privileges in those committees as the other members of the committee.</p>
-<p>${esc(floor)} Delegates and the Resident Commissioner are sworn in at the organization of the House, but the Clerk does not put them on the roll. They may not sign a discharge petition, because the majority of the House it requires is counted as 218 Members, not including Delegates or the Resident Commissioner.</p></div>
-<p class="src">Source: <a href="${HOUSE_MANUAL_RULE_III}" rel="noopener">House Rules and Manual, 119th Congress, Rule III, clause 3</a> (Government Publishing Office).</p></section>`;
+<p>${esc(floor)} Delegates and the Resident Commissioner are sworn in at the organization of the House, but the Clerk does not put them on the roll. They may not sign a discharge petition, because the majority of the House it requires is counted as 218 Members, not including Delegates or the Resident Commissioner.</p>
+<p>In the Committee of the Whole House on the state of the Union, Rule III gives each Delegate and the Resident Commissioner the same powers and privileges as Members of the House. Under Rule XVIII, clause 6(h), whenever a recorded vote there is decided by a margin within which the votes of the Delegates and the Resident Commissioner were decisive, the Committee of the Whole rises and the Speaker puts the question to the House again.</p></div>
+<p class="src">Sources: House Rules and Manual, 119th Congress, <a href="${HOUSE_MANUAL_RULE_III}" rel="noopener">Rule III, clause 3</a> and <a href="${HOUSE_MANUAL_RULE_XVIII}" rel="noopener">Rule XVIII, clause 6(h)</a> (Government Publishing Office).</p></section>`;
 }
 
 export async function statePage(code) {
@@ -453,7 +459,7 @@ export async function billsIndex() {
   const title = fitTitle("Bills in Congress: Status and Official Summaries");
   const description = fitSentences([
     `${rows.length} bills in the 119th Congress with the latest action from Congress.gov, refreshed daily.`,
-    "Each bill page shows the official CRS summary where one is published.",
+    "Bill pages show the official CRS summary where one is published.",
   ]);
 
   const items = rows.map((b) => `<li><a href="${billPath(b.id)}"><strong>${esc(billLabel(b))}: ${esc(clip(clean(b.title), 150))}</strong></a>
@@ -502,14 +508,35 @@ export function crsParagraphs(html) {
   return decodeEntities(text).split(/\n+/).map(clean).filter(Boolean);
 }
 
-async function crsSummary(b) {
+// One read of the Congress.gov API for a bill. `tail` is "" for the bill
+// record or "/summaries". Returns null when Congress.gov did not answer.
+async function congressGovJson(b, tail) {
   const key = process.env.CONGRESS_API_KEY;
-  if (!key) return { ok: false, summary: null };
-  const url = `https://api.congress.gov/v3/bill/${b.congress}/${b.type}/${b.number}/summaries?format=json&api_key=${encodeURIComponent(key)}`;
+  if (!key) return null;
+  const url = `https://api.congress.gov/v3/bill/${b.congress}/${b.type}/${b.number}${tail}?format=json&api_key=${encodeURIComponent(key)}`;
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
-    if (!r.ok) return { ok: false, summary: null };
-    const list = (await r.json()).summaries || [];
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+// The sponsor exactly as Congress.gov prints it, for example
+// "Sen. Fischer, Deb [R-NE]". Read from the bill record when the page
+// renders, never from the cached AI row. Returns { ok, sponsor }.
+async function billSponsor(b) {
+  const j = await congressGovJson(b, "");
+  if (!j) return { ok: false, sponsor: "" };
+  const names = (j.bill?.sponsors || []).map((s) => clean(s?.fullName)).filter(Boolean);
+  return { ok: true, sponsor: names.join("; ") };
+}
+
+async function crsSummary(b) {
+  try {
+    const j = await congressGovJson(b, "/summaries");
+    if (!j) return { ok: false, summary: null };
+    const list = j.summaries || [];
     if (!list.length) return { ok: true, summary: null };
     const latest = list.slice().sort((x, y) =>
       String(x.actionDate || "").localeCompare(String(y.actionDate || "")) ||
@@ -537,26 +564,22 @@ export async function billPage(ref) {
   const b = rows[0];
   if (!b) return null;
 
-  // bill_summaries is read only for the sponsor line (copied from the
-  // Congress.gov record when the bill was first opened in the tool) and to
-  // keep the same set of bill pages indexable. Its AI-written fields
-  // (headline, plain-language text, who it affects, likely impact) are
-  // interpretations, not the record, and are not printed here.
-  const [sumRows, tallyRows, crs] = await Promise.all([
-    sql`SELECT plain FROM bill_summaries
-        WHERE bill_id = ${ref.id} AND cache_key LIKE 'v2:%'
-        ORDER BY generated_at DESC LIMIT 1`.catch(() => []),
+  // bill_summaries is read only to keep the same set of bill pages
+  // indexable. Nothing stored in it is printed here: its fields (headline,
+  // plain-language text, who it affects, likely impact, and the sponsor
+  // string, which the AI model echoes back) passed through the model. The
+  // sponsor and the summary both come straight from Congress.gov.
+  const [sumRows, tallyRows, crs, spons] = await Promise.all([
+    sql`SELECT 1 AS x FROM bill_summaries
+        WHERE bill_id = ${ref.id} AND cache_key LIKE 'v2:%' LIMIT 1`.catch(() => []),
     sql`SELECT position, count(*)::int AS n FROM votes
         WHERE bill_id = ${ref.id} AND quarantined = FALSE GROUP BY position`.catch(() => []),
     crsSummary(b),
+    billSponsor(b),
   ]);
 
   const summarized = !!sumRows[0];
-  let sponsor = "";
-  if (summarized) {
-    try { sponsor = clean(JSON.parse(sumRows[0].plain).sponsor || ""); } catch {}
-    if (/^unknown\b/i.test(sponsor)) sponsor = "";
-  }
+  const sponsor = spons.sponsor;
 
   const label = billLabel(b);
   const officialTitle = clean(b.title);
@@ -612,7 +635,7 @@ ${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> $
   return {
     indexable: summarized,
     // A failed Congress.gov call should not sit in the edge cache for hours.
-    complete: crs.ok,
+    complete: crs.ok && spons.ok,
     html: page({
       title, description, path, active: "bills", ogType: "article",
       robots: summarized ? undefined : "noindex, follow",
