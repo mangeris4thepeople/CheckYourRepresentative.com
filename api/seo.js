@@ -7,7 +7,7 @@
 //   /congress               every sitting member, by state and A to Z
 //   /congress/:state        one state's delegation        (/congress/colorado)
 //   /rep/:slug              one member's public record    (/rep/<first>-<last>-<bioguide id>)
-//   /bills                  bills with plain-language breakdowns
+//   /bills                  bills with their own page
 //   /bill/:id               one bill                      (/bill/hr-7730-119)
 //   /sitemap.xml            generated from the database, always current
 //   /api/seo?op=indexnow    tells Bing, DuckDuckGo, Yandex and friends what changed
@@ -88,7 +88,9 @@ export default async function handler(req, res) {
       if (!ref) return html(res, 404, notFound("That bill number does not look right."));
       if (String(req.query.id) !== ref.id) return redirect(res, billPath(ref.id));
       const out = await billPage(ref);
-      return out ? html(res, 200, out.html) : html(res, 404, notFound("That bill is not on file."));
+      if (!out) return html(res, 404, notFound("That bill is not on file."));
+      // If Congress.gov did not answer, cache for minutes, not hours.
+      return html(res, 200, out.html, out.complete ? PAGE_CACHE : "public, max-age=0, s-maxage=300");
     }
 
     return html(res, 404, notFound());

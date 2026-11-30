@@ -410,7 +410,7 @@ export default function App() {
                 readable by search engines without running the app. */}
             <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginBottom: 18 }}>
               <a href="/congress" className="cyr-footer-link" style={{ textDecoration: "none" }}>All Members of Congress</a>
-              <a href="/bills" className="cyr-footer-link" style={{ textDecoration: "none" }}>Bills in Plain English</a>
+              <a href="/bills" className="cyr-footer-link" style={{ textDecoration: "none" }}>Bills in Congress</a>
             </div>
             <div style={{ fontSize: 13, lineHeight: 1.7, color: "#AFC0E2" }}>
               Non-partisan voter education. Bill data from Congress.gov, campaign finance from the FEC, spending from USASpending and the Census Bureau.
