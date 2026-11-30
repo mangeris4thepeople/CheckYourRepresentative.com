@@ -92,7 +92,7 @@ function copyToHtml(node, depth = 2) {
 
 const SECTIONS = [
   ["/congress", "Find your member of Congress", "Every sitting senator and representative, with attendance, campaign money, donors, committees and sponsored bills."],
-  ["/bills", "Bills in Congress, in plain English", "What each bill does, who it affects, and where it stands."],
+  ["/bills", "Bills in Congress", "Where each bill stands, with the official summary from Congress.gov where one is published."],
   ["/vote", "Vote on bills", "Put your own position on the record before the floor vote."],
   ["/accountability", "Accountability Matrix", "Whether each representative's votes match what constituents wanted."],
   ["/roll-calls", "Roll call votes", "Every recorded vote, every name attached."],

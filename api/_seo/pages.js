@@ -10,7 +10,9 @@
 //     characterizations. The record and its source link, nothing else.
 //   - Bill status always comes from the bills table (Congress.gov, synced
 //     daily), never from a cached summary, which can be older.
-//   - The plain-language bill summaries are AI-written and say so.
+//   - Bill pages print no AI-written text. What a bill does comes from the
+//     official Congressional Research Service summary on Congress.gov,
+//     fetched when the page renders, with its version, date and source link.
 //
 // House style: no em dashes or en dashes anywhere.
 // =============================================================================
@@ -115,6 +117,34 @@ ${cta("Do not know your district?", "Enter your address in the tool and it finds
 // =============================================================================
 // /congress/:state - one delegation
 // =============================================================================
+// Delegate and Resident Commissioner seats. Every sentence below is taken
+// from the House Rules and Manual for the 119th Congress (Rule III, clause 3,
+// sections 675 and 676), published by the Government Publishing Office.
+const HOUSE_MANUAL_RULE_III = "https://www.govinfo.gov/content/pkg/HMAN-119/pdf/HMAN-119-pg404.pdf";
+const SEAT_OFFICE = {
+  DC: "The office of Delegate from the District of Columbia was established by Public Law 91-405.",
+  GU: "The office of Delegate from Guam was established by Public Law 92-271.",
+  VI: "The office of Delegate from the Virgin Islands was established by Public Law 92-271.",
+  AS: "The office of Delegate from American Samoa was established by Public Law 95-556 and was first filled by the general federal election of 1980.",
+  MP: "The office of Delegate from the Commonwealth of the Northern Mariana Islands was established by Public Law 110-229.",
+  PR: "The office of Resident Commissioner was established, with a four-year term, by the Act of March 2, 1917 (48 U.S.C. 891).",
+};
+
+function seatRulesSection(code) {
+  const office = SEAT_OFFICE[code];
+  if (!office) return "";
+  const pr = code === "PR";
+  const role = pr ? "Resident Commissioner" : "Delegate";
+  const floor = pr
+    ? "The privileges of the floor with the right to debate were extended to Resident Commissioners in the 60th Congress."
+    : "On the House floor a Delegate may debate and may make any motion that a Member may make except the motion to reconsider, but the law forbids a Delegate to vote. A Delegate's rights in parliamentary matters are not limited to legislation affecting the Delegate's own territory.";
+  return `<section class="card"><h2>How the ${role} seat works</h2>
+<div class="prose"><p>${esc(office)}</p>
+<p>Under House Rule III, each Delegate and the Resident Commissioner is elected to serve on standing committees in the same manner as Members and has the same powers and privileges in those committees as the other members of the committee.</p>
+<p>${esc(floor)} Delegates and the Resident Commissioner are sworn in at the organization of the House, but the Clerk does not put them on the roll. They may not sign a discharge petition, because the majority of the House it requires is counted as 218 Members, not including Delegates or the Resident Commissioner.</p></div>
+<p class="src">Source: <a href="${HOUSE_MANUAL_RULE_III}" rel="noopener">House Rules and Manual, 119th Congress, Rule III, clause 3</a> (Government Publishing Office).</p></section>`;
+}
+
 export async function statePage(code) {
   const name = STATES[code];
   if (!name) return null;
@@ -158,6 +188,7 @@ export async function statePage(code) {
 <div class="hero-actions"><a class="btn btn-gold" href="/">Find my district by address</a><a class="btn btn-light" href="/congress">All states</a></div>`,
     body: `${sens.length ? `<section class="card"><h2>U.S. Senators for ${esc(name)}</h2><p class="sub">Senators represent the whole state.</p><div class="grid g2">${sens.map(memberCard).join("")}</div></section>` : ""}
 ${reps.length ? `<section class="card"><h2>${isState ? `U.S. Representatives for ${esc(name)}` : `${esc(name)} in the U.S. House`}</h2><p class="sub">${isState ? "One member per congressional district." : "Territories and the District of Columbia send one non-voting member to the House."}</p><div class="grid g2">${reps.map(memberCard).join("")}</div></section>` : ""}
+${isState ? "" : seatRulesSection(code)}
 <p class="note">Attendance shows roll call votes on file here for the ${SESSION_LABEL}. Sources: Congress.gov, the Clerk of the House and Senate.gov.</p>
 ${cta(`Live in ${name}?`, "Enter your address to confirm your district, then put your own position on the bills your members are voting on.", "/", "Find my representative", "/vote", "Vote on bills")}`,
   });
@@ -401,7 +432,7 @@ ${cta(`Does ${hon} ${m.last_name} vote the way you would?`, "Read the bills in p
 }
 
 // =============================================================================
-// /bills - index of bills with plain-language summaries
+// /bills - index of bills with their own page
 // =============================================================================
 async function summarizedBills() {
   const rows = await sql`
@@ -419,14 +450,13 @@ export async function billsIndex() {
     sql`SELECT count(*)::int AS n FROM bills WHERE is_active`.catch(() => [{ n: null }]),
   ]);
   const total = countRows[0]?.n;
-  const title = fitTitle("Bills in Congress in Plain English (119th Congress)");
+  const title = fitTitle("Bills in Congress: Status and Official Summaries");
   const description = fitSentences([
-    `Plain-language breakdowns of ${rows.length} bills in the 119th Congress: what each one does, who it affects, and where it stands.`,
-    "Status from Congress.gov, refreshed daily.",
+    `${rows.length} bills in the 119th Congress with the latest action from Congress.gov, refreshed daily.`,
+    "Each bill page shows the official CRS summary where one is published.",
   ]);
 
-  const items = rows.map((b) => `<li><a href="${billPath(b.id)}"><strong>${esc(clean(b.headline && b.headline !== "letter" ? b.headline : b.title))}</strong></a>
-<div class="meta">${esc(billLabel(b))} · ${esc(clip(clean(b.title), 150))}</div>
+  const items = rows.map((b) => `<li><a href="${billPath(b.id)}"><strong>${esc(billLabel(b))}: ${esc(clip(clean(b.title), 150))}</strong></a>
 <div class="meta">Latest action${b.action_date ? ` (${esc(fmtDate(b.action_date))})` : ""}: ${esc(clip(clean(b.latest_action), 170))}</div></li>`).join("");
 
   return page({
@@ -437,10 +467,10 @@ export async function billsIndex() {
       url: `${ORIGIN}/bills`, description, isPartOf: { "@type": "WebSite", name: SITE, url: ORIGIN },
     }],
     hero: `<p class="kicker">119th Congress</p>
-<h1>Bills in Congress, in plain English</h1>
-<p class="lede">What each bill does, who it affects, and where it stands right now.${total ? ` The tool tracks ${num(total)} active bills; the ${rows.length} below have full plain-language breakdowns.` : ""}</p>
+<h1>Bills in Congress</h1>
+<p class="lede">Where each bill stands right now, from the official record.${total ? ` The tool tracks ${num(total)} active bills; ${rows.length} have their own page below.` : ""} Each page shows the official summary by the Congressional Research Service when Congress.gov has published one.</p>
 <div class="hero-actions"><a class="btn btn-gold" href="/vote">Vote on bills</a><a class="btn btn-light" href="/?tab=allbills">Search every active bill</a></div>`,
-    body: `<section class="card"><h2>Bills with plain-language breakdowns</h2><p class="sub">Most recent action first. Status comes from Congress.gov and refreshes daily.</p><ul class="list">${items}</ul></section>
+    body: `<section class="card"><h2>Bills with their own page</h2><p class="sub">Most recent action first. Status comes from Congress.gov and refreshes daily.</p><ul class="list">${items}</ul></section>
 ${cta("Your position belongs on the record", "Support, oppose, or undecided: cast your position before the floor vote and see how your district lines up.", "/vote", "Vote on bills", "/accountability", "Accountability Matrix")}`,
   });
 }
@@ -448,6 +478,58 @@ ${cta("Your position belongs on the record", "Support, oppose, or undecided: cas
 // =============================================================================
 // /bill/:id - one bill
 // =============================================================================
+
+// The official summary written by the Congressional Research Service, from
+// the Congress.gov API, newest version first. Returns { ok, summary } where
+// ok is false when Congress.gov could not be reached (so the page never says
+// "no summary" because of a network error) and summary is null when
+// Congress.gov has none yet.
+const CRS_CHAR_BUDGET = 1400;
+
+function decodeEntities(t) {
+  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', mdash: "\u2014", ndash: "\u2013", sect: "\u00a7", hellip: "..." };
+  return t
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&([a-z]+);/gi, (m, n) => named[n.toLowerCase()] ?? m);
+}
+
+export function crsParagraphs(html) {
+  const text = String(html || "")
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\/\s*(p|li|ul|ol|h\d|div)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "");
+  return decodeEntities(text).split(/\n+/).map(clean).filter(Boolean);
+}
+
+async function crsSummary(b) {
+  const key = process.env.CONGRESS_API_KEY;
+  if (!key) return { ok: false, summary: null };
+  const url = `https://api.congress.gov/v3/bill/${b.congress}/${b.type}/${b.number}/summaries?format=json&api_key=${encodeURIComponent(key)}`;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return { ok: false, summary: null };
+    const list = (await r.json()).summaries || [];
+    if (!list.length) return { ok: true, summary: null };
+    const latest = list.slice().sort((x, y) =>
+      String(x.actionDate || "").localeCompare(String(y.actionDate || "")) ||
+      String(x.updateDate || "").localeCompare(String(y.updateDate || ""))).pop();
+    const all = crsParagraphs(latest.text);
+    if (!all.length) return { ok: true, summary: null };
+    const paras = [];
+    let used = 0;
+    for (const para of all) {
+      if (paras.length && used + para.length > CRS_CHAR_BUDGET) break;
+      paras.push(used + para.length > CRS_CHAR_BUDGET ? clip(para, CRS_CHAR_BUDGET) : para);
+      used += para.length;
+    }
+    const truncated = paras.length < all.length || paras[paras.length - 1] !== all[paras.length - 1];
+    return { ok: true, summary: { paras, truncated, version: clean(latest.actionDesc), date: latest.actionDate } };
+  } catch {
+    return { ok: false, summary: null };
+  }
+}
+
 export async function billPage(ref) {
   const rows = await sql`
     SELECT id, type, number, congress, title, policy_area, latest_action, action_date, synced_at
@@ -455,37 +537,36 @@ export async function billPage(ref) {
   const b = rows[0];
   if (!b) return null;
 
-  const [sumRows, tallyRows] = await Promise.all([
-    sql`SELECT headline, plain, affects, generated_at FROM bill_summaries
+  // bill_summaries is read only for the sponsor line (copied from the
+  // Congress.gov record when the bill was first opened in the tool) and to
+  // keep the same set of bill pages indexable. Its AI-written fields
+  // (headline, plain-language text, who it affects, likely impact) are
+  // interpretations, not the record, and are not printed here.
+  const [sumRows, tallyRows, crs] = await Promise.all([
+    sql`SELECT plain FROM bill_summaries
         WHERE bill_id = ${ref.id} AND cache_key LIKE 'v2:%'
         ORDER BY generated_at DESC LIMIT 1`.catch(() => []),
     sql`SELECT position, count(*)::int AS n FROM votes
         WHERE bill_id = ${ref.id} AND quarantined = FALSE GROUP BY position`.catch(() => []),
+    crsSummary(b),
   ]);
 
-  let s = null;
-  if (sumRows[0]) {
-    let extra = {};
-    try { extra = JSON.parse(sumRows[0].plain); } catch { extra = { plain: sumRows[0].plain }; }
-    s = {
-      headline: clean(extra.headline || sumRows[0].headline || ""),
-      plain: clean(extra.plain || ""),
-      affects: clean(extra.affects || sumRows[0].affects || ""),
-      sponsor: clean(extra.sponsor || ""),
-      impact: clean(extra.vote_impact || ""),
-      generated: sumRows[0].generated_at,
-    };
-    if (!s.plain) s = null;
+  const summarized = !!sumRows[0];
+  let sponsor = "";
+  if (summarized) {
+    try { sponsor = clean(JSON.parse(sumRows[0].plain).sponsor || ""); } catch {}
+    if (/^unknown\b/i.test(sponsor)) sponsor = "";
   }
 
   const label = billLabel(b);
   const officialTitle = clean(b.title);
   const govUrl = congressGovBillUrl(b);
   const path = billPath(b.id);
-  const headline = s?.headline || officialTitle;
-  const title = fitTitle(`${label}: ${headline}`);
-  const description = s
-    ? clip(`${label}, ${officialTitle}. ${s.plain}`)
+  const cs = crs.summary;
+  const title = fitTitle(`${label}: ${officialTitle}`);
+  const lead = cs ? cs.paras.find((t) => t.length > 60 && t !== officialTitle) || "" : "";
+  const description = lead
+    ? clip(`${label}, ${officialTitle}. ${lead}`)
     : clip(`${label}, ${officialTitle}. Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`);
 
   const tally = { support: 0, oppose: 0, undecided: 0 };
@@ -501,23 +582,24 @@ export async function billPage(ref) {
   }];
 
   const hero = `<p class="kicker">${esc(billKind(b))} · ${esc(ordinal(b.congress))} Congress</p>
-<h1>${esc(headline)}</h1>
-<p class="lede"><strong>${esc(label)}</strong>${s ? `: ${esc(officialTitle)}` : ""}</p>
+<h1>${esc(label)}</h1>
+<p class="lede">${esc(officialTitle)}</p>
 <div class="hero-actions"><a class="btn btn-gold" href="/vote">Cast your position</a><a class="btn btn-light" href="${esc(govUrl)}" rel="noopener">Official text on Congress.gov</a></div>`;
 
   const status = `<section class="card"><h2>Where ${esc(label)} stands</h2>
 <p class="sub">Latest action recorded by Congress.gov${b.action_date ? ` on ${esc(fmtDate(b.action_date))}` : ""}.</p>
 <div class="prose"><p><strong>${esc(clean(b.latest_action) || "No action recorded yet.")}</strong></p></div>
-${s?.sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> ${esc(s.sponsor)}</p>` : ""}
+${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> ${esc(sponsor)}</p>` : ""}
 <p class="src">Source: <a href="${esc(govUrl)}" rel="noopener">${esc(label)} on Congress.gov</a>, the official record.</p></section>`;
 
-  const block = (h, t) => t ? `<h3>${h}</h3><div class="prose"><p>${esc(t)}</p></div>` : "";
-  const summary = s ? `<section class="card"><h2>What ${esc(label)} does, in plain English</h2>
-<div class="prose"><p>${esc(s.plain)}</p></div>
-${block("Who it affects", s.affects)}
-${block("What changes for most people", s.impact)}
-<p class="note">This breakdown was written by an AI model from the official bill record${s.generated ? ` on ${esc(fmtDate(s.generated))}` : ""}, as a reading aid. It is not the bill text and not legal advice. The bill's current status above comes directly from Congress.gov.</p></section>` : `<section class="card"><h2>About ${esc(label)}</h2>
-<div class="prose"><p>${esc(officialTitle)}</p><p>A plain-language breakdown of this bill is generated the first time someone opens it in the tool. <a href="/?tab=allbills">Open All Active Bills</a> to read it and record your position.</p></div></section>`;
+  const summary = cs ? `<section class="card"><h2>What ${esc(label)} does: the official summary</h2>
+<p class="sub">Written by the Congressional Research Service of the Library of Congress.${cs.version || cs.date ? ` Version: ${esc([cs.version, fmtDate(cs.date)].filter(Boolean).join(", "))}.` : ""}${cs.truncated ? " This is the opening of the summary." : ""}</p>
+<div class="prose">${cs.paras.map((t) => `<p>${esc(t)}</p>`).join("")}</div>
+<p class="src">Source: <a href="${esc(govUrl)}" rel="noopener">${cs.truncated ? "Full summary" : "Summary"} of ${esc(label)} on Congress.gov</a>.</p></section>`
+    : `<section class="card"><h2>About ${esc(label)}</h2>
+<div class="prose"><p>${esc(officialTitle)}</p><p>${crs.ok
+      ? "Congress.gov has not published an official summary of this bill yet."
+      : "The official summary could not be loaded just now."} <a href="${esc(govUrl)}" rel="noopener">Read the bill text and every action on Congress.gov</a>.</p></div></section>`;
 
   const tallySection = tallyTotal > 0 ? `<section class="card"><h2>What constituents here have said</h2>
 <p class="sub">Positions recorded on this site for ${esc(label)}. This is not a scientific poll.</p>
@@ -528,10 +610,12 @@ ${block("What changes for most people", s.impact)}
 </div></section>` : "";
 
   return {
-    indexable: !!s,
+    indexable: summarized,
+    // A failed Congress.gov call should not sit in the edge cache for hours.
+    complete: crs.ok,
     html: page({
       title, description, path, active: "bills", ogType: "article",
-      robots: s ? undefined : "noindex, follow",
+      robots: summarized ? undefined : "noindex, follow",
       crumbs: [["Home", "/"], ["Bills", "/bills"], [label, path]],
       schema, hero,
       body: `${status}${summary}${tallySection}

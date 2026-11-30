@@ -12,8 +12,8 @@ Published by We The People Inc. Contact: info@checkyourrepresentative.com
 
 ## Bills
 
-- [Bills in Congress, in plain English](https://www.checkyourrepresentative.com/bills): bills in the 119th Congress with plain-language breakdowns
-- Bill pages: https://www.checkyourrepresentative.com/bill/{type}-{number}-{congress}, for example https://www.checkyourrepresentative.com/bill/hr-1-119. Status comes from Congress.gov and refreshes daily. The plain-language breakdowns are AI-written reading aids and are labeled as such
+- [Bills in Congress](https://www.checkyourrepresentative.com/bills): bills in the 119th Congress with their latest action from Congress.gov
+- Bill pages: https://www.checkyourrepresentative.com/bill/{type}-{number}-{congress}, for example https://www.checkyourrepresentative.com/bill/hr-1-119. Status comes from Congress.gov and refreshes daily. What each bill does is the official summary by the Congressional Research Service, fetched from Congress.gov with its version and date; bill pages print no AI-written text
 
 ## The interactive tool
 
