@@ -587,7 +587,12 @@ export async function billPage(ref) {
   const path = billPath(b.id);
   const cs = crs.summary;
   const title = fitTitle(`${label}: ${officialTitle}`);
-  const lead = cs ? cs.paras.find((t) => t.length > 60 && t !== officialTitle) || "" : "";
+  // The summary opens with the bill's short title as a heading, sometimes
+  // punctuated differently from the title on file; the description should
+  // start at the first paragraph that says what the bill does.
+  const norm = (t) => String(t).toLowerCase().replace(/\[sic\]/g, "").replace(/[^a-z0-9]/g, "");
+  const titleKey = norm(officialTitle).slice(0, 24);
+  const lead = cs ? cs.paras.find((t) => t.length > 60 && !(titleKey && norm(t).startsWith(titleKey))) || "" : "";
   const description = lead
     ? clip(`${label}, ${officialTitle}. ${lead}`)
     : clip(`${label}, ${officialTitle}. Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`);
