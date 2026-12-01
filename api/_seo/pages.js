@@ -19,7 +19,7 @@
 import { sql } from "../_db.js";
 import { page } from "./layout.js";
 import {
-  ORIGIN, SITE, STATES, esc, clean, clip, fitTitle, fitSentences, kebab, money, num, pct, fmtDate, isoDate, yearOf,
+  ORIGIN, SITE, STATES, esc, clean, clip, fitTitle, fitSentences, DESC_MAX, kebab, money, num, pct, fmtDate, isoDate, yearOf,
   memberPath, memberSlug, memberTag, statePath, stateSlug, billPath, partyLetter, honorific,
   roleLine, seatLabel, billLabel, billKind, congressGovBillUrl, ordinal,
 } from "./util.js";
@@ -525,11 +525,39 @@ async function congressGovJson(b, tail) {
 // The sponsor exactly as Congress.gov prints it, for example
 // "Sen. Fischer, Deb [R-NE]". Read from the bill record when the page
 // renders, never from the cached AI row. Returns { ok, sponsor }.
+// The same read also gives the plain facts of the record that the page
+// prints under "<bill> on the record": introduced date, chamber of origin,
+// the Congress.gov policy area, and the cosponsor and text version counts.
+// Nothing here is computed or inferred; each value is a field of the
+// Congress.gov bill record. The record's action count is not used: the API
+// lists the same action once for each source feed (a new House bill shows
+// "Introduced in House" twice), so it is not a count of distinct actions.
 async function billSponsor(b) {
   const j = await congressGovJson(b, "");
-  if (!j) return { ok: false, sponsor: "" };
-  const names = (j.bill?.sponsors || []).map((s) => clean(s?.fullName)).filter(Boolean);
-  return { ok: true, sponsor: names.join("; ") };
+  if (!j) return { ok: false, sponsor: "", sponsorIds: [], facts: null };
+  const bill = j.bill || {};
+  const sponsors = bill.sponsors || [];
+  const names = sponsors.map((s) => clean(s?.fullName)).filter(Boolean);
+  const count = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  return {
+    ok: true,
+    sponsor: names.join("; "),
+    sponsorIds: sponsors.map((s) => String(s?.bioguideId || "").toUpperCase()).filter((id) => /^[A-Z]\d{6}$/.test(id)),
+    facts: {
+      introduced: bill.introducedDate || null,
+      chamber: clean(bill.originChamber),
+      policyArea: clean(bill.policyArea?.name),
+      cosponsors: count(bill.cosponsors?.count),
+      textVersions: count(bill.textVersions?.count),
+    },
+  };
+}
+
+// Sponsors who are serving members get a link to their page on this site.
+async function sponsorMembers(ids) {
+  if (!ids.length) return [];
+  return sql`SELECT bioguide_id, full_name FROM rs_members
+             WHERE active AND bioguide_id = ANY(${ids})`.catch(() => []);
 }
 
 async function crsSummary(b) {
@@ -577,9 +605,11 @@ export async function billPage(ref) {
     crsSummary(b),
     billSponsor(b),
   ]);
+  const sponsorRows = await sponsorMembers(spons.sponsorIds);
 
   const summarized = !!sumRows[0];
   const sponsor = spons.sponsor;
+  const facts = spons.facts;
 
   const label = billLabel(b);
   const officialTitle = clean(b.title);
@@ -593,9 +623,16 @@ export async function billPage(ref) {
   const norm = (t) => String(t).toLowerCase().replace(/\[sic\]/g, "").replace(/[^a-z0-9]/g, "");
   const titleKey = norm(officialTitle).slice(0, 24);
   const lead = cs ? cs.paras.find((t) => t.length > 60 && !(titleKey && norm(t).startsWith(titleKey))) || "" : "";
-  const description = lead
-    ? clip(`${label}, ${officialTitle}. ${lead}`)
-    : clip(`${label}, ${officialTitle}. Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`);
+  // Without a summary, the description gives the record: who introduced the
+  // bill and when, then the latest action. The first set of whole sentences
+  // that fits wins; if none fits, the old clipped form is used.
+  const head = `${label}, ${officialTitle}.`;
+  const intro = facts?.introduced && sponsor ? `Introduced ${fmtDate(facts.introduced)} by ${sponsor}.` : "";
+  const latest = `Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`;
+  const recordDesc = [[head, intro, latest], [head, latest], [head, intro]]
+    .map((parts) => parts.filter(Boolean).join(" "))
+    .find((t) => t.length <= DESC_MAX) || clip(`${head} ${latest}`);
+  const description = lead ? clip(`${label}, ${officialTitle}. ${lead}`) : recordDesc;
 
   const tally = { support: 0, oppose: 0, undecided: 0 };
   for (const r of tallyRows) if (r.position in tally) tally[r.position] = r.n;
@@ -606,6 +643,7 @@ export async function billPage(ref) {
     name: officialTitle, legislationIdentifier: label, legislationType: billKind(b),
     legislationJurisdiction: { "@type": "Country", name: "United States" },
     url: ORIGIN + path, sameAs: govUrl, description,
+    dateCreated: isoDate(facts?.introduced) || undefined,
     dateModified: isoDate(b.action_date) || undefined,
   }];
 
@@ -617,8 +655,23 @@ export async function billPage(ref) {
   const status = `<section class="card"><h2>Where ${esc(label)} stands</h2>
 <p class="sub">Latest action recorded by Congress.gov${b.action_date ? ` on ${esc(fmtDate(b.action_date))}` : ""}.</p>
 <div class="prose"><p><strong>${esc(clean(b.latest_action) || "No action recorded yet.")}</strong></p></div>
-${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> ${esc(sponsor)}</p>` : ""}
+${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> ${esc(sponsor)}${sponsorRows.length ? ` (${sponsorRows.map((m) => `<a href="${memberPath(m)}">${esc(clean(m.full_name))}&#39;s member page</a>`).join("; ")})` : ""}</p>` : ""}
 <p class="src">Source: <a href="${esc(govUrl)}" rel="noopener">${esc(label)} on Congress.gov</a>, the official record.</p></section>`;
+
+  // Plain fields of the Congress.gov bill record, each one a count or a
+  // date shown as Congress.gov gives it.
+  const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+  const factRows = facts ? [
+    facts.introduced ? ["Introduced", esc(fmtDate(facts.introduced)), ""] : null,
+    facts.chamber ? ["Chamber of origin", esc(facts.chamber), ""] : null,
+    facts.policyArea ? ["Policy area (Congress.gov)", esc(facts.policyArea), ""] : null,
+    facts.cosponsors != null ? ["Cosponsors", esc(plural(facts.cosponsors, "cosponsor", "cosponsors")), "/cosponsors"] : null,
+    facts.textVersions != null ? ["Text versions", esc(plural(facts.textVersions, "version", "versions")), "/text"] : null,
+  ].filter(Boolean) : [];
+  const record = factRows.length ? `<section class="card"><h2>${esc(label)} on the record</h2>
+<p class="sub">From the bill record on Congress.gov.</p>
+<div class="scroll"><table><tbody>${factRows.map(([k, v, tab]) => `<tr><th scope="row">${esc(k)}</th><td>${tab ? `<a href="${esc(govUrl + tab)}" rel="noopener">${v}</a>` : v}</td></tr>`).join("")}</tbody></table></div>
+<p class="src">Source: <a href="${esc(govUrl)}" rel="noopener">${esc(label)} on Congress.gov</a> (Congress.gov API bill record).</p></section>` : "";
 
   const summary = cs ? `<section class="card"><h2>What ${esc(label)} does: the official summary</h2>
 <p class="sub">Written by the Congressional Research Service of the Library of Congress.${cs.version || cs.date ? ` Version: ${esc([cs.version, fmtDate(cs.date)].filter(Boolean).join(", "))}.` : ""}${cs.truncated ? " This is the opening of the summary." : ""}</p>
@@ -646,7 +699,7 @@ ${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> $
       robots: summarized ? undefined : "noindex, follow",
       crumbs: [["Home", "/"], ["Bills", "/bills"], [label, path]],
       schema, hero,
-      body: `${status}${summary}${tallySection}
+      body: `${status}${summary}${record}${tallySection}
 ${cta("Tell your representative where you stand", "Record your position on this bill and compare it with the roll call when the vote happens.", "/vote", "Vote on bills", "/bills", "More bills")}`,
     }),
   };

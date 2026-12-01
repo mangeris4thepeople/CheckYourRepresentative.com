@@ -166,9 +166,12 @@ export default function App() {
   useEffect(() => {
     const routeKey = view !== "tool" ? view : (navigated && tab !== "home" ? tab : "home");
     // A shared report card points search engines at that member's public
-    // page (/rep/<id> forwards to the full address) instead of the homepage.
+    // page (/rep/<id> forwards to the full address) instead of the homepage,
+    // and stays out of the index itself: it repeats that page's record, and
+    // vercel.json sends the same noindex as an X-Robots-Tag header.
     const reportCardMeta = view === "report-card" && initialDeepLink?.bioguide ? {
       path: `/rep/${initialDeepLink.bioguide}`,
+      noindex: true,
       title: "Representative Report Card | CheckYourRepresentative.com",
       description: "Tenure, campaign money, donors, attendance, committees and sponsored bills for one member of Congress, every number from the public record.",
     } : null;
