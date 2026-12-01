@@ -526,10 +526,12 @@ async function congressGovJson(b, tail) {
 // "Sen. Fischer, Deb [R-NE]". Read from the bill record when the page
 // renders, never from the cached AI row. Returns { ok, sponsor }.
 // The same read also gives the plain facts of the record that the page
-// prints under "Bill record": introduced date, chamber of origin, the
-// Congress.gov policy area, and the cosponsor, action and text version
-// counts. Nothing here is computed or inferred; each value is a field of
-// the Congress.gov bill record.
+// prints under "<bill> on the record": introduced date, chamber of origin,
+// the Congress.gov policy area, and the cosponsor and text version counts.
+// Nothing here is computed or inferred; each value is a field of the
+// Congress.gov bill record. The record's action count is not used: the API
+// lists the same action once for each source feed (a new House bill shows
+// "Introduced in House" twice), so it is not a count of distinct actions.
 async function billSponsor(b) {
   const j = await congressGovJson(b, "");
   if (!j) return { ok: false, sponsor: "", sponsorIds: [], facts: null };
@@ -546,7 +548,6 @@ async function billSponsor(b) {
       chamber: clean(bill.originChamber),
       policyArea: clean(bill.policyArea?.name),
       cosponsors: count(bill.cosponsors?.count),
-      actions: count(bill.actions?.count),
       textVersions: count(bill.textVersions?.count),
     },
   };
@@ -665,7 +666,6 @@ ${sponsor ? `<p class="meta" style="margin:10px 0 0"><strong>Sponsor:</strong> $
     facts.chamber ? ["Chamber of origin", esc(facts.chamber), ""] : null,
     facts.policyArea ? ["Policy area (Congress.gov)", esc(facts.policyArea), ""] : null,
     facts.cosponsors != null ? ["Cosponsors", esc(plural(facts.cosponsors, "cosponsor", "cosponsors")), "/cosponsors"] : null,
-    facts.actions != null ? ["Actions on record", esc(plural(facts.actions, "action", "actions")), "/all-actions"] : null,
     facts.textVersions != null ? ["Text versions", esc(plural(facts.textVersions, "version", "versions")), "/text"] : null,
   ].filter(Boolean) : [];
   const record = factRows.length ? `<section class="card"><h2>${esc(label)} on the record</h2>
