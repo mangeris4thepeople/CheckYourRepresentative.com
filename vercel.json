@@ -12,6 +12,20 @@
       "permanent": true
     }
   ],
+  "headers": [
+    {
+      "source": "/report-card/:bioguide",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, follow" }]
+    },
+    {
+      "source": "/know-your-rep/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, follow" }]
+    },
+    {
+      "source": "/know-your-rep",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, follow" }]
+    }
+  ],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "/api/seo?op=sitemap" },
     { "source": "/congress", "destination": "/api/seo?op=congress" },
