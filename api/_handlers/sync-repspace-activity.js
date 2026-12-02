@@ -69,12 +69,21 @@ export default async function handler(req, res) {
     // 200 of 279) with no reason logged. The runs of 2026-11-29 and 11-30
     // each read 100 Senate votes inside the budget, and once caught up the
     // Senate crawl costs one request (it stops at the first missing vote).
-    // Each crawl now reports why it stopped.
-    const senate = await crawlSenateVotes(members, senateCap, left);
+    // Each crawl now reports why it stopped. A Senate failure is held until
+    // the House crawl and the walls have run, then reported as before (500).
+    let senate;
+    try {
+      senate = await crawlSenateVotes(members, senateCap, left);
+    } catch (err) {
+      senate = { processed: 0, stopped: "error", error: String(err.message || err) };
+    }
     const house = left() > 8000 ? await crawlHouseVotes(members, houseCap, left) : { processed: 0, stopped: "time" };
     const walls = left() > 5000 ? await crawlWalls(members, wallCap, left) : { members: 0, posts: 0 };
     const elapsedMs = Date.now() - startedAt;
 
+    if (senate.stopped === "error") {
+      return res.status(500).json({ error: "sync_repspace_activity_failed", detail: senate.error, house, walls, elapsedMs });
+    }
     return res.status(200).json({ ok: true, senate, house, walls, elapsedMs });
   } catch (err) {
     return res.status(500).json({ error: "sync_repspace_activity_failed", detail: String(err.message || err) });
@@ -95,15 +104,26 @@ function foldName(s) {
 // public congress-legislators dataset. Only active senators on file here are
 // kept. An empty map means the dataset could not be read; the Senate crawl
 // then skips the run (see crawlSenateVotes).
+//
+// `pending` holds the senators the dataset lists whom the roster has not
+// seated yet (the roster sync runs once a day), by LIS id, or by state and
+// last name when the dataset has no LIS id for them. The Senate crawl waits at
+// a roll call such a senator voted in, so their first votes are not passed
+// over (2026-12-02: Kevin Hern, LIS S442, is on Senate votes 280 to 282 of
+// November 30 and December 1, 2026 while the roster still had him in the House).
 async function loadLisMap(byId) {
   const out = new Map();
+  out.pending = new Set();
   try {
     const r = await fetch(LEGISLATORS_URL, { headers: { "User-Agent": "CheckYourRepresentative/1.0 (checkyourrepresentative.com)" } });
     if (!r.ok) return out;
     for (const p of await r.json()) {
       const lis = p.id?.lis;
       const bio = p.id?.bioguide;
-      if (lis && bio && byId.get(bio)?.chamber === "senate") out.set(lis, bio);
+      if (!bio) continue;
+      if (byId.get(bio)?.chamber === "senate") { if (lis) out.set(lis, bio); continue; }
+      const term = (p.terms || [])[(p.terms || []).length - 1];
+      if (term?.type === "sen") out.pending.add(lis || `${term.state}|${foldName(p.name?.last)}`);
     }
   } catch {}
   return out;
@@ -226,7 +246,17 @@ async function crawlSenateVotes(members, maxVotes, left) {
     if (!r.ok) throw new Error(`senate.gov ${r.status} on vote ${next}`);
     const xml = r.body;
     const blocks = xml.match(/<member>[\s\S]*?<\/member>/g) || [];
-    if (blocks.length === 0) { stopped = "no-members"; break; }
+    // senate.gov answers a roll call that does not exist yet with its "roll
+    // call vote not available" page (200, no member rows), not a 404.
+    if (blocks.length === 0) { stopped = "caught-up"; break; }
+
+    // A senator on this roll call is not on the roster yet: wait for the
+    // roster sync rather than count the vote without them.
+    if (lisMap.pending.size && blocks.some(b => lisMap.pending.has(tag(b, "lis_member_id")) ||
+        lisMap.pending.has(`${tag(b, "state")}|${foldName(decode(tag(b, "last_name")))}`))) {
+      stopped = "roster-behind";
+      break;
+    }
 
     const deltas = new Map();
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
