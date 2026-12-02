@@ -8,7 +8,8 @@
 // finance pipelines already maintain, so every donor row carries a receipts
 // link back to FEC.gov.
 //
-// Weekly cron. scripts/seed_members.mjs is the local mirror for dev
+// Daily cron (weekly until 2026-12-02, which left a Senate seat change on
+// 2026-11-30 unshown for a week). scripts/seed_members.mjs is the local mirror for dev
 // databases. Schema: ensureSchema() below creates everything idempotently,
 // mirrored in sql/repspace_schema.sql. Keep the two in sync.
 //
@@ -28,14 +29,35 @@ export default async function handler(req, res) {
     await ensureSchema();
 
     const legislators = await getJson(LEGISLATORS_URL);
-    const members = legislators.map(toMemberRow).filter(Boolean);
-    await upsertMembers(members);
+    const all = legislators.map(toMemberRow).filter(Boolean);
 
-    const committees = await syncCommittees(new Set(members.map(m => m.bioguide_id)));
+    // The dataset is community kept and can run ahead of, or disagree with,
+    // the chambers' own rolls (2026-12-02: a new OK-01 record, T000493, carried
+    // the outgoing member's name and office). A member is published only when
+    // the chamber's own roll lists the same bioguide id: the Clerk of the House
+    // member file for the House, senate.gov's senator list for the Senate. If
+    // either roll cannot be read, the roster is left as it was this run.
+    const rolls = await officialRolls();
+    let members = all;
+    let notOnRoll = [];
+    let roster = "kept: official roll unavailable";
+    if (rolls) {
+      members = all.filter(m => (m.chamber === "senate" ? rolls.senate : rolls.house).has(m.bioguide_id));
+      notOnRoll = all.filter(m => !members.includes(m)).map(m => m.bioguide_id);
+      const switched = await upsertMembers(members);
+      roster = { members: members.length, chamberSwitches: switched };
+    }
+
+    // Committee rows reference rs_members, so they cover only ids that are on
+    // the roster: this run's members, or the standing roster when it was kept.
+    const rosterIds = rolls
+      ? members.map(m => m.bioguide_id)
+      : (await sql`SELECT bioguide_id FROM rs_members WHERE active`).map(r => r.bioguide_id);
+    const committees = await syncCommittees(new Set(rosterIds));
     const donors = await refreshDonors();
 
     return res.status(200).json({
-      ok: true, members: members.length, committeeRows: committees, donorRows: donors,
+      ok: true, roster, notOnOfficialRoll: notOnRoll, committeeRows: committees, donorRows: donors,
     });
   } catch (err) {
     return res.status(500).json({ error: "sync_repspace_failed", detail: String(err.message || err) });
@@ -63,7 +85,7 @@ function toMemberRow(l) {
     bioguide_id: id,
     first_name: name.first || null,
     last_name: name.last || null,
-    full_name: name.official_full || [name.first, name.last].filter(Boolean).join(" "),
+    full_name: fullName(name),
     chamber,
     state: current.state,
     district,
@@ -79,6 +101,38 @@ function toMemberRow(l) {
   };
 }
 
+// official_full is used only when it carries a word of the record's own last
+// name ("Pablo José Hernández" for last name "Hernández Rivera" stays as is);
+// a name copied from another record falls back to first and last name.
+function fullName(name) {
+  const plain = [name.first, name.last].filter(Boolean).join(" ");
+  const words = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z']+/).filter(Boolean);
+  const official = new Set(words(name.official_full));
+  if (name.official_full && (!name.last || words(name.last).some(w => official.has(w)))) return name.official_full;
+  return plain || name.official_full || "";
+}
+
+// Bioguide ids on each chamber's own roll, or null if either cannot be read.
+const CLERK_MEMBERS_URL = "https://clerk.house.gov/xml/lists/MemberData.xml";
+const SENATE_MEMBERS_URL = "https://www.senate.gov/general/contact_information/senators_cfm.xml";
+async function officialRolls() {
+  try {
+    const headers = { "User-Agent": "CheckYourRepresentative.com civic education (info@checkyourrepresentative.com)" };
+    const [h, s] = await Promise.all([
+      fetch(CLERK_MEMBERS_URL, { headers, signal: AbortSignal.timeout(15000) }),
+      fetch(SENATE_MEMBERS_URL, { headers, signal: AbortSignal.timeout(15000) }),
+    ]);
+    if (!h.ok || !s.ok) return null;
+    const house = new Set([...(await h.text()).matchAll(/<bioguideID>\s*([A-Z]\d{6})\s*<\/bioguideID>/g)].map(x => x[1]));
+    const senate = new Set([...(await s.text()).matchAll(/<bioguide_id>\s*([A-Z]\d{6})\s*<\/bioguide_id>/g)].map(x => x[1]));
+    // A truncated or changed file must not empty the roster.
+    if (house.size < 400 || senate.size < 90) return null;
+    return { house, senate };
+  } catch {
+    return null;
+  }
+}
+
 const MEMBER_COLS = ["bioguide_id", "first_name", "last_name", "full_name", "chamber", "state",
   "district", "party", "birthday", "first_term_start", "term_start", "term_end",
   "phone", "website", "contact_form", "photo_url"];
@@ -87,7 +141,24 @@ const MEMBER_COLS = ["bioguide_id", "first_name", "last_name", "full_name", "cha
 // upserts blow the function time cap, so rows go in batches of 100 per
 // statement.
 async function upsertMembers(members) {
-  await sql`UPDATE rs_members SET active = FALSE`;
+  // A member who moved chamber (2026-11-30: Kevin Hern, House to Senate)
+  // keeps a bioguide id, so rs_stats would carry the old chamber's roll calls
+  // onto a page that cites the new chamber's votes. Those counters restart at
+  // zero; the page shows no attendance until the new chamber's votes arrive.
+  const prior = await sql`SELECT bioguide_id, chamber FROM rs_members`;
+  const priorChamber = new Map(prior.map(r => [r.bioguide_id, r.chamber]));
+  const switched = members
+    .filter(m => priorChamber.has(m.bioguide_id) && priorChamber.get(m.bioguide_id) !== m.chamber)
+    .map(m => m.bioguide_id);
+  if (switched.length) {
+    await sql.query(
+      `UPDATE rs_stats SET votes_total = 0, votes_cast = 0, votes_missed = 0,
+         yes_votes = 0, no_votes = 0, present_votes = 0, last_vote_date = NULL, updated_at = now()
+       WHERE bioguide_id = ANY($1::text[])`,
+      [switched],
+    );
+  }
+
   for (let i = 0; i < members.length; i += 100) {
     const batch = members.slice(i, i + 100);
     const params = [];
@@ -113,6 +184,14 @@ async function upsertMembers(members) {
       params,
     );
   }
+
+  // Retire members who left only after the new roster is written, so a run
+  // cut off part way never leaves every member page inactive.
+  await sql.query(
+    `UPDATE rs_members SET active = FALSE WHERE active AND NOT (bioguide_id = ANY($1::text[]))`,
+    [members.map(m => m.bioguide_id)],
+  );
+  return switched;
 }
 
 // ---- committees ----

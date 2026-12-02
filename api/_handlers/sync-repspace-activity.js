@@ -64,11 +64,27 @@ export default async function handler(req, res) {
     const senateCap = cap(req.query.senateVotes, SENATE_DEFAULT_VOTES, SENATE_MAX_VOTES);
     const wallCap = cap(req.query.walls, 20);
 
-    const house = await crawlHouseVotes(members, houseCap, left);
-    const senate = left() > 5000 ? await crawlSenateVotes(members, senateCap, left) : { processed: 0 };
+    // The Senate goes first. On 2026-12-01 two House votes used the whole
+    // time budget and the Senate catch-up read nothing (processed 0, cursor
+    // 200 of 279) with no reason logged. The runs of 2026-11-29 and 11-30
+    // each read 100 Senate votes inside the budget, and once caught up the
+    // Senate crawl costs one request (it stops at the first missing vote).
+    // Each crawl now reports why it stopped. A Senate failure is held until
+    // the House crawl and the walls have run, then reported as before (500).
+    let senate;
+    try {
+      senate = await crawlSenateVotes(members, senateCap, left);
+    } catch (err) {
+      senate = { processed: 0, stopped: "error", error: String(err.message || err) };
+    }
+    const house = left() > 8000 ? await crawlHouseVotes(members, houseCap, left) : { processed: 0, stopped: "time" };
     const walls = left() > 5000 ? await crawlWalls(members, wallCap, left) : { members: 0, posts: 0 };
+    const elapsedMs = Date.now() - startedAt;
 
-    return res.status(200).json({ ok: true, house, senate, walls });
+    if (senate.stopped === "error") {
+      return res.status(500).json({ error: "sync_repspace_activity_failed", detail: senate.error, house, walls, elapsedMs });
+    }
+    return res.status(200).json({ ok: true, senate, house, walls, elapsedMs });
   } catch (err) {
     return res.status(500).json({ error: "sync_repspace_activity_failed", detail: String(err.message || err) });
   }
@@ -88,15 +104,26 @@ function foldName(s) {
 // public congress-legislators dataset. Only active senators on file here are
 // kept. An empty map means the dataset could not be read; the Senate crawl
 // then skips the run (see crawlSenateVotes).
+//
+// `pending` holds the senators the dataset lists whom the roster has not
+// seated yet (the roster sync runs once a day), by LIS id, or by state and
+// last name when the dataset has no LIS id for them. The Senate crawl waits at
+// a roll call such a senator voted in, so their first votes are not passed
+// over (2026-12-02: Kevin Hern, LIS S442, is on Senate votes 280 to 282 of
+// November 30 and December 1, 2026 while the roster still had him in the House).
 async function loadLisMap(byId) {
   const out = new Map();
+  out.pending = new Set();
   try {
     const r = await fetch(LEGISLATORS_URL, { headers: { "User-Agent": "CheckYourRepresentative/1.0 (checkyourrepresentative.com)" } });
     if (!r.ok) return out;
     for (const p of await r.json()) {
       const lis = p.id?.lis;
       const bio = p.id?.bioguide;
-      if (lis && bio && byId.get(bio)?.chamber === "senate") out.set(lis, bio);
+      if (!bio) continue;
+      if (byId.get(bio)?.chamber === "senate") { if (lis) out.set(lis, bio); continue; }
+      const term = (p.terms || [])[(p.terms || []).length - 1];
+      if (term?.type === "sen") out.pending.add(lis || `${term.state}|${foldName(p.name?.last)}`);
     }
   } catch {}
   return out;
@@ -144,18 +171,21 @@ async function crawlHouseVotes(members, maxVotes, left) {
   const cursorKey = `house_${CONGRESS}_${SESSION}`;
   let cursor = await getCursor(cursorKey);
   let processed = 0;
+  let stopped = "cap";
   const skipped = [];
 
-  while (processed < maxVotes && left() > 8000) {
+  while (processed < maxVotes) {
+    if (left() <= 8000) { stopped = "time"; break; }
     const next = cursor + 1;
     const url = `https://api.congress.gov/v3/house-vote/${CONGRESS}/${SESSION}/${next}/members?format=json&limit=450&api_key=${CONGRESS_API_KEY}`;
-    const r = await fetch(url);
-    if (r.status === 404) break; // no such roll call yet, caught up
+    const r = await timedFetch(url, {}, left);
+    if (!r) { stopped = "timeout"; break; }
+    if (r.status === 404) { stopped = "caught-up"; break; } // no such roll call yet
     if (!r.ok) throw new Error(`congress.gov ${r.status} on house vote ${next}`);
-    const data = await r.json();
+    const data = JSON.parse(r.body);
     const meta = data.houseRollCallVoteMemberVotes || {};
     const results = meta.results || [];
-    if (results.length === 0) break;
+    if (results.length === 0) { stopped = "caught-up"; break; }
 
     const deltas = new Map();
     const voteDate = (meta.startDate || "").slice(0, 10) || null;
@@ -172,7 +202,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
     processed++;
   }
 
-  return { processed, cursor, unmatchedRows: skipped.length };
+  return { processed, cursor, stopped, unmatchedRows: skipped.length };
 }
 
 // ---- senate ----
@@ -203,17 +233,30 @@ async function crawlSenateVotes(members, maxVotes, left) {
   let unmatched = 0;
   let byLis = 0;
   let byName = 0;
+  let stopped = "cap";
 
-  while (processed < maxVotes && left() > 8000) {
+  while (processed < maxVotes) {
+    if (left() <= 8000) { stopped = "time"; break; }
     const next = cursor + 1;
     const padded = String(next).padStart(5, "0");
     const url = `https://www.senate.gov/legislative/LIS/roll_call_votes/vote${CONGRESS}${SESSION}/vote_${CONGRESS}_${SESSION}_${padded}.xml`;
-    const r = await fetch(url, { headers: SENATE_HEADERS });
-    if (r.status === 404) break;
+    const r = await timedFetch(url, { headers: SENATE_HEADERS }, left);
+    if (!r) { stopped = "timeout"; break; }
+    if (r.status === 404) { stopped = "caught-up"; break; }
     if (!r.ok) throw new Error(`senate.gov ${r.status} on vote ${next}`);
-    const xml = await r.text();
+    const xml = r.body;
     const blocks = xml.match(/<member>[\s\S]*?<\/member>/g) || [];
-    if (blocks.length === 0) break;
+    // senate.gov answers a roll call that does not exist yet with its "roll
+    // call vote not available" page (200, no member rows), not a 404.
+    if (blocks.length === 0) { stopped = "caught-up"; break; }
+
+    // A senator on this roll call is not on the roster yet: wait for the
+    // roster sync rather than count the vote without them.
+    if (lisMap.pending.size && blocks.some(b => lisMap.pending.has(tag(b, "lis_member_id")) ||
+        lisMap.pending.has(`${tag(b, "state")}|${foldName(decode(tag(b, "last_name")))}`))) {
+      stopped = "roster-behind";
+      break;
+    }
 
     const deltas = new Map();
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
@@ -238,7 +281,22 @@ async function crawlSenateVotes(members, maxVotes, left) {
     processed++;
   }
 
-  return { processed, cursor, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
+  return { processed, cursor, stopped, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
+}
+
+// A fetch that cannot finish inside the time left, headers or body, returns
+// null instead of running into the 60 second function cap; the caller stops
+// that crawl and the cursor stays on the last vote fully counted. The body is
+// read here, under the same timeout, and returned as text.
+async function timedFetch(url, opts, left) {
+  const ms = Math.max(1000, Math.min(15000, left() - 5000));
+  try {
+    const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+    return { ok: r.ok, status: r.status, body: await r.text() };
+  } catch (err) {
+    if (err && (err.name === "TimeoutError" || err.name === "AbortError")) return null;
+    throw err;
+  }
 }
 
 // senate.gov dates look like "January 3, 2026, 12:00 PM"; keep just the date.
