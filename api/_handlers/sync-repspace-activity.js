@@ -162,7 +162,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
     if (!r) { stopped = "timeout"; break; }
     if (r.status === 404) { stopped = "caught-up"; break; } // no such roll call yet
     if (!r.ok) throw new Error(`congress.gov ${r.status} on house vote ${next}`);
-    const data = await r.json();
+    const data = JSON.parse(r.body);
     const meta = data.houseRollCallVoteMemberVotes || {};
     const results = meta.results || [];
     if (results.length === 0) { stopped = "caught-up"; break; }
@@ -224,7 +224,7 @@ async function crawlSenateVotes(members, maxVotes, left) {
     if (!r) { stopped = "timeout"; break; }
     if (r.status === 404) { stopped = "caught-up"; break; }
     if (!r.ok) throw new Error(`senate.gov ${r.status} on vote ${next}`);
-    const xml = await r.text();
+    const xml = r.body;
     const blocks = xml.match(/<member>[\s\S]*?<\/member>/g) || [];
     if (blocks.length === 0) { stopped = "no-members"; break; }
 
@@ -254,13 +254,15 @@ async function crawlSenateVotes(members, maxVotes, left) {
   return { processed, cursor, stopped, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
 }
 
-// A fetch that cannot finish inside the time left returns null instead of
-// running into the 60 second function cap; the caller stops that crawl and the
-// cursor stays on the last vote fully counted.
+// A fetch that cannot finish inside the time left, headers or body, returns
+// null instead of running into the 60 second function cap; the caller stops
+// that crawl and the cursor stays on the last vote fully counted. The body is
+// read here, under the same timeout, and returned as text.
 async function timedFetch(url, opts, left) {
   const ms = Math.max(1000, Math.min(15000, left() - 5000));
   try {
-    return await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+    const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+    return { ok: r.ok, status: r.status, body: await r.text() };
   } catch (err) {
     if (err && (err.name === "TimeoutError" || err.name === "AbortError")) return null;
     throw err;

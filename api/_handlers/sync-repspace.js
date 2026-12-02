@@ -48,7 +48,12 @@ export default async function handler(req, res) {
       roster = { members: members.length, chamberSwitches: switched };
     }
 
-    const committees = await syncCommittees(new Set(members.map(m => m.bioguide_id)));
+    // Committee rows reference rs_members, so they cover only ids that are on
+    // the roster: this run's members, or the standing roster when it was kept.
+    const rosterIds = rolls
+      ? members.map(m => m.bioguide_id)
+      : (await sql`SELECT bioguide_id FROM rs_members WHERE active`).map(r => r.bioguide_id);
+    const committees = await syncCommittees(new Set(rosterIds));
     const donors = await refreshDonors();
 
     return res.status(200).json({
