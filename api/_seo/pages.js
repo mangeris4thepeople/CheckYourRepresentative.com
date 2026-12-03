@@ -18,6 +18,7 @@
 // =============================================================================
 import { sql } from "../_db.js";
 import { page } from "./layout.js";
+import { sameMember } from "../_fec_crosswalk.js";
 import {
   ORIGIN, SITE, STATES, esc, clean, clip, fitTitle, fitSentences, DESC_MAX, kebab, money, num, pct, fmtDate, isoDate, yearOf,
   memberPath, memberSlug, memberTag, statePath, stateSlug, billPath, partyLetter, honorific,
@@ -224,7 +225,20 @@ export async function memberPage(m) {
           FROM representatives r JOIN rep_fec_totals t ON t.fec_candidate_id = r.fec_candidate_id
           WHERE r.district = ${m.district || ""} ORDER BY t.cycle DESC LIMIT 4`;
 
-  const [statsRows, totals, donors, committees, bills, delegation] = await Promise.all([
+  // House campaign money is stored by district (representatives.district),
+  // and that table is refreshed weekly, so after a seat changes hands it can
+  // still name the previous member. 2026-12-03: /rep/mark-tedford-t000493
+  // (OK-01, seated November 30, 2026) showed FEC H8OK01157, the House
+  // committee of Kevin Hern, who left OK-01 for the Senate; Tedford's own FEC
+  // id is H6OK01235 (congress-legislators id.fec, and FEC candidate search).
+  // The money and donor sections show only when the district row names this
+  // member; otherwise the page shows no campaign money until the syncs catch
+  // up, rather than another person's.
+  const seatQ = m.chamber === "senate"
+    ? Promise.resolve([])
+    : sql`SELECT name FROM representatives WHERE district = ${m.district || ""}`;
+
+  const [statsRows, totalsRaw, donorsRaw, committees, bills, delegation, seatRows] = await Promise.all([
     safe(sql`SELECT congress, votes_total, votes_cast, votes_missed, yes_votes, no_votes, present_votes,
                     last_vote_date, sponsored_total, updated_at
              FROM rs_stats WHERE bioguide_id = ${bio}`),
@@ -243,7 +257,12 @@ export async function memberPage(m) {
                     m.district, m.party, m.first_term_start, m.photo_url, s.votes_total, s.votes_cast
              FROM rs_members m LEFT JOIN rs_stats s ON s.bioguide_id = m.bioguide_id
              WHERE m.active AND m.state = ${m.state} AND m.bioguide_id <> ${bio}`),
+    safe(seatQ),
   ]);
+  const seatHolder = seatRows[0]?.name;
+  const moneyIsTheirs = m.chamber === "senate" || !seatHolder || sameMember(seatHolder, m.last_name);
+  const totals = moneyIsTheirs ? totalsRaw : [];
+  const donors = moneyIsTheirs ? donorsRaw : [];
 
   const stats = statsRows[0] && Number(statsRows[0].votes_total) > 0 ? statsRows[0] : null;
   const name = m.full_name;
