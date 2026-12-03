@@ -4,7 +4,9 @@
 // Daily incremental crawl, three chunks under one time budget:
 //   1. House roll calls: walks forward from a cursor through the same
 //      Congress.gov house-vote endpoints the Roll Calls tab reads, and
-//      accumulates per member counters into rs_stats.
+//      accumulates per member counters into rs_stats. A vote by a member the
+//      roster has not seated yet is kept in rs_house_held and counted once
+//      the roster seats them (see HOUSE_HELD_SEED).
 //   2. Senate roll calls: same, from the official senate.gov XML. Each
 //      senator in the XML is matched by the LIS member id that senate.gov
 //      prints, mapped to a bioguide id through the public congress-legislators
@@ -167,8 +169,87 @@ async function setCursor(key, value) {
 
 // ---- house ----
 
+// Held House votes (2026-12-03). A House roll call can carry a member the
+// roster has not seated yet: the roster publishes only members on the Clerk's
+// member file, which can lag a swearing-in by weeks. Those rows used to be
+// dropped, and the cursor moved past them for good. Rep. Mark Tedford
+// (T000493, OK-01) voted on Clerk roll calls 328 to 331 (November 30 and
+// December 1, 2026) while the roster did not list him, so his page would have
+// started its count at roll call 332. Such rows are now kept in
+// rs_house_held, the vote as the roll call records it, and are added to the
+// member's counters on the first run after the roster seats them as a House
+// member. Rows for anyone never seated are dropped after 180 days.
+//
+// HOUSE_HELD_SEED replays the roll calls that were passed over before this
+// table existed, once (the rs_state key is written after the rows are kept).
+// Source: https://clerk.house.gov/evs/2026/roll328.xml to roll331.xml, and
+// the sync log of 2026-12-02 (house processed 2, cursor 331, unmatchedRows 2).
+const HOUSE_HELD_SEED = { key: "house_119_2_held_seed_t000493", ids: ["T000493"], rolls: [328, 329, 330, 331] };
+
+async function ensureHeldTable() {
+  await sql`
+    CREATE TABLE IF NOT EXISTS rs_house_held (
+      bioguide_id TEXT NOT NULL,
+      roll        INT NOT NULL,
+      vote_cast   TEXT,
+      vote_date   DATE,
+      held_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (bioguide_id, roll)
+    )`;
+}
+
+async function holdVotes(rows) {
+  if (!rows.length) return;
+  await sql.query(
+    `INSERT INTO rs_house_held (bioguide_id, roll, vote_cast, vote_date)
+     SELECT * FROM unnest($1::text[], $2::int[], $3::text[], $4::date[])
+     ON CONFLICT (bioguide_id, roll) DO NOTHING`,
+    [rows.map(r => r.id), rows.map(r => r.roll), rows.map(r => r.voteCast), rows.map(r => r.voteDate)],
+  );
+}
+
+// One time: read the seed roll calls and keep the seed members' rows. If any
+// roll call cannot be read, nothing is kept and the next run tries again.
+async function seedHeldVotes(left) {
+  if (await hasCursor(HOUSE_HELD_SEED.key)) return 0;
+  const rows = [];
+  for (const roll of HOUSE_HELD_SEED.rolls) {
+    if (left() <= 10000) return 0;
+    const url = `https://api.congress.gov/v3/house-vote/${CONGRESS}/${SESSION}/${roll}/members?format=json&limit=450&api_key=${CONGRESS_API_KEY}`;
+    const r = await timedFetch(url, {}, left);
+    if (!r || !r.ok) return 0;
+    const meta = JSON.parse(r.body).houseRollCallVoteMemberVotes || {};
+    const voteDate = (meta.startDate || "").slice(0, 10) || null;
+    for (const m of meta.results || []) {
+      const id = m.bioguideID || m.bioguideId;
+      if (HOUSE_HELD_SEED.ids.includes(id)) rows.push({ id, roll, voteCast: m.voteCast || "", voteDate });
+    }
+  }
+  await holdVotes(rows);
+  await setCursor(HOUSE_HELD_SEED.key, 1);
+  return rows.length;
+}
+
+// Count the held rows of members the roster now seats in the House. Rows are
+// deleted as they are read, so a vote is never counted twice.
+async function releaseHeldVotes() {
+  const rows = await sql`
+    DELETE FROM rs_house_held h USING rs_members m
+    WHERE m.bioguide_id = h.bioguide_id AND m.active AND m.chamber = 'house'
+    RETURNING h.bioguide_id, h.roll, h.vote_cast, to_char(h.vote_date, 'YYYY-MM-DD') AS vote_date`;
+  if (!rows.length) return { released: 0, members: [] };
+  const deltas = new Map();
+  for (const r of rows) addDelta(deltas, r.bioguide_id, r.vote_cast, r.vote_date);
+  await applyDeltas(deltas);
+  await sql`DELETE FROM rs_house_held WHERE held_at < now() - interval '180 days'`;
+  return { released: rows.length, members: [...deltas.keys()] };
+}
+
 async function crawlHouseVotes(members, maxVotes, left) {
   const cursorKey = `house_${CONGRESS}_${SESSION}`;
+  await ensureHeldTable();
+  const seeded = await seedHeldVotes(left);
+  const held = await releaseHeldVotes();
   let cursor = await getCursor(cursorKey);
   let processed = 0;
   let stopped = "cap";
@@ -188,21 +269,30 @@ async function crawlHouseVotes(members, maxVotes, left) {
     if (results.length === 0) { stopped = "caught-up"; break; }
 
     const deltas = new Map();
+    const hold = [];
     const voteDate = (meta.startDate || "").slice(0, 10) || null;
     for (const m of results) {
       // The members payload carries bioguideID; fall back to nothing rather
       // than a name guess, House last names collide too often.
       const id = m.bioguideID || m.bioguideId;
-      if (!id || !members.byId.has(id)) { skipped.push(next); continue; }
+      if (!id) { skipped.push(next); continue; }
+      // Not seated in the House on the roster yet: keep the vote for later
+      // (see HOUSE_HELD_SEED above) instead of dropping it.
+      if (members.byId.get(id)?.chamber !== "house") {
+        skipped.push(next);
+        hold.push({ id, roll: next, voteCast: m.voteCast || "", voteDate });
+        continue;
+      }
       addDelta(deltas, id, m.voteCast, voteDate);
     }
     await applyDeltas(deltas);
+    await holdVotes(hold);
     cursor = next;
     await setCursor(cursorKey, cursor);
     processed++;
   }
 
-  return { processed, cursor, stopped, unmatchedRows: skipped.length };
+  return { processed, cursor, stopped, unmatchedRows: skipped.length, heldSeeded: seeded, heldReleased: held.released, heldMembers: held.members };
 }
 
 // ---- senate ----
