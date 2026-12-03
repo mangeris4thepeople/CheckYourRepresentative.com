@@ -230,19 +230,51 @@ async function seedHeldVotes(left) {
   return rows.length;
 }
 
-// Count the held rows of members the roster now seats in the House. Rows are
-// deleted as they are read, so a vote is never counted twice.
+// Count the held rows of members the roster now seats in the House. The
+// delete and the counter update are one SQL statement, so they commit or fail
+// together: a vote is never counted twice and never lost. The vote_cast
+// classification matches addDelta below.
 async function releaseHeldVotes() {
   const rows = await sql`
-    DELETE FROM rs_house_held h USING rs_members m
-    WHERE m.bioguide_id = h.bioguide_id AND m.active AND m.chamber = 'house'
-    RETURNING h.bioguide_id, h.roll, h.vote_cast, to_char(h.vote_date, 'YYYY-MM-DD') AS vote_date`;
-  if (!rows.length) return { released: 0, members: [] };
-  const deltas = new Map();
-  for (const r of rows) addDelta(deltas, r.bioguide_id, r.vote_cast, r.vote_date);
-  await applyDeltas(deltas);
+    WITH released AS (
+      DELETE FROM rs_house_held h USING rs_members m
+      WHERE m.bioguide_id = h.bioguide_id AND m.active AND m.chamber = 'house'
+      RETURNING h.bioguide_id, lower(coalesce(h.vote_cast, '')) AS v, h.vote_date
+    ), classed AS (
+      SELECT bioguide_id, vote_date,
+        CASE WHEN v LIKE 'yea%' OR v LIKE 'aye%' OR v = 'yes' OR v LIKE 'guilty%' THEN 'yes'
+             WHEN v LIKE 'nay%' OR v = 'no' OR v LIKE 'not guilty%' THEN 'no'
+             WHEN v LIKE 'present%' THEN 'present'
+             ELSE 'missed' END AS k
+      FROM released
+    ), agg AS (
+      SELECT bioguide_id, count(*)::int AS total,
+        count(*) FILTER (WHERE k <> 'missed')::int AS cast_n,
+        count(*) FILTER (WHERE k = 'missed')::int AS missed,
+        count(*) FILTER (WHERE k = 'yes')::int AS yes_n,
+        count(*) FILTER (WHERE k = 'no')::int AS no_n,
+        count(*) FILTER (WHERE k = 'present')::int AS present_n,
+        max(vote_date) AS last_date
+      FROM classed GROUP BY bioguide_id
+    ), up AS (
+      INSERT INTO rs_stats (bioguide_id, congress, votes_total, votes_cast, votes_missed,
+                            yes_votes, no_votes, present_votes, last_vote_date)
+      SELECT bioguide_id, ${CONGRESS}, total, cast_n, missed, yes_n, no_n, present_n, last_date FROM agg
+      ON CONFLICT (bioguide_id) DO UPDATE SET
+        congress = EXCLUDED.congress,
+        votes_total = rs_stats.votes_total + EXCLUDED.votes_total,
+        votes_cast = rs_stats.votes_cast + EXCLUDED.votes_cast,
+        votes_missed = rs_stats.votes_missed + EXCLUDED.votes_missed,
+        yes_votes = rs_stats.yes_votes + EXCLUDED.yes_votes,
+        no_votes = rs_stats.no_votes + EXCLUDED.no_votes,
+        present_votes = rs_stats.present_votes + EXCLUDED.present_votes,
+        last_vote_date = GREATEST(COALESCE(EXCLUDED.last_vote_date, rs_stats.last_vote_date), rs_stats.last_vote_date),
+        updated_at = now()
+      RETURNING bioguide_id
+    )
+    SELECT agg.bioguide_id, agg.total FROM agg JOIN up USING (bioguide_id)`;
   await sql`DELETE FROM rs_house_held WHERE held_at < now() - interval '180 days'`;
-  return { released: rows.length, members: [...deltas.keys()] };
+  return { released: rows.reduce((n, r) => n + Number(r.total), 0), members: rows.map(r => r.bioguide_id) };
 }
 
 async function crawlHouseVotes(members, maxVotes, left) {
