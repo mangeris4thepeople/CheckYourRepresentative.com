@@ -1,4 +1,4 @@
-# CYR Android App — Launch Plan for August 28, 2026
+# CYR Android App: Launch Plan for August 28, 2026
 
 The app is the live site in a Trusted Web Activity (TWA) wrapper. The repo
 side is ~95% done already: `twa/twa-manifest.json`, the web manifest, service
@@ -10,7 +10,7 @@ entirely Play Console work that only a human with the account can do.
 
 **Google Play account type.** New *personal* developer accounts must run a
 closed test with 12 testers for 14 continuous days before they can apply for
-production access. 14 days from Aug 15 is Aug 29 — that misses 8/28.
+production access. 14 days from Aug 15 is Aug 29, that misses 8/28.
 
 - If you already have a Play developer account from before, or register as an
   **organization** (needs a D-U-N-S number), the 14-day gate does not apply
@@ -20,7 +20,7 @@ production access. 14 days from Aug 15 is Aug 29 — that misses 8/28.
   production Aug 28-29, launch the first days of September.
 
 **Action today (Aug 12): create/verify the Play developer account** ($25
-one-time, identity verification can take a few days) —
+one-time, identity verification can take a few days),
 https://play.google.com/console
 
 ## Timeline
@@ -34,8 +34,8 @@ https://play.google.com/console
 | Aug 15 | Doug | Upload AAB to Internal testing; install on a real phone; run the checklist at the bottom of `docs/ANDROID.md` |
 | Aug 15 | Claude | Copy the Play App Signing SHA-256 fingerprint into `public/.well-known/assetlinks.json`, push, redeploy; confirm URL bar disappears on reinstall |
 | Aug 15-24 | both | (Personal-account path: closed test running with 12 testers) Fix anything the checklist surfaces; site improvements ship instantly to the app since the app IS the site |
-| Aug 22-24 | Doug | Promote to Production (staged rollout). First-app review takes several days — submitting by Aug 24 protects Aug 28 |
-| Aug 28 | — | Launch 🚀 |
+| Aug 22-24 | Doug | Promote to Production (staged rollout). First-app review takes several days, submitting by Aug 24 protects Aug 28 |
+| Aug 28 | All | Launch 🚀 |
 
 ## Why TWA is the right architecture for v1
 
@@ -52,9 +52,9 @@ only when you need push notifications or offline data (v2 candidates).
 2. Optional de-risking: static `public/privacy.html` fallback so the privacy
    policy URL renders without JavaScript for Play reviewers.
 3. Bump `appVersionCode` for any future wrapper-level change (icons, name,
-   shortcuts) — web content needs no Play release.
+   shortcuts), web content needs no Play release.
 
-## Production config still needed (from the audit — affects the app too)
+## Production config still needed (from the audit, affects the app too)
 
 These are dashboard actions, not code. Claude can drive them in your browser
 with your go-ahead:
@@ -68,7 +68,7 @@ with your go-ahead:
    confirm `CENSUS_API_KEY`, `FEC_API_KEY`, `SITE_URL` are present.
 3. **GitHub Actions**: confirm the `DATABASE_URL` secret matches production
    Neon, then manually dispatch the `etl-ngo-money` workflow (years
-   "2024 2025 2026") and `etl-monthly` once — both have been failing
+   "2024 2025 2026") and `etl-monthly` once, both have been failing
    structurally and have never completed.
 4. **Trigger once after deploy**: `/api/cron?op=sync-ssa&key=<CRON_SECRET>`
    to replace the 2015 Social Security data with the 2024 edition.
