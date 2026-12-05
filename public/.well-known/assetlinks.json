@@ -1,11 +1,13 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "com.checkyourrepresentative.app",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_PLAY_APP_SIGNING_SHA256_FINGERPRINT"
+        "E3:CB:E1:44:29:D3:45:7B:33:F3:FE:13:F9:F3:33:C0:77:05:2A:8C:16:D5:2F:19:88:6C:2F:76:5B:9C:AE:4D"
       ]
     }
   }
