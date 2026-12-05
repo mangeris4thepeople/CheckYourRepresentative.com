@@ -179,14 +179,16 @@ export function stateFaq(code, name, sens, reps) {
   if (!seats) return [];
   const faq = [];
   faq.push([`How many U.S. senators does ${name} have?`,
-    `${name} has two U.S. senators, as every state does under Article I, Section 3 of the Constitution.` +
+    `${name} has two seats in the U.S. Senate, as every state does under Article I, Section 3 of the Constitution.` +
     (sens.length === 2 ? ` They are ${listNames(sens)}.` : sens.length ? ` On the current Senate roll: ${listNames(sens)}.` : "")]);
   faq.push([`How many representatives does ${name} have in the U.S. House?`,
     `${name} has ${seats} ${seats === 1 ? "seat" : "seats"} in the U.S. House of Representatives under the apportionment based on the 2020 Census.` +
     (seats === 1 ? ` The seat represents the whole state (at large).` : "") +
     ` This page lists ${reps.length} House ${reps.length === 1 ? "member" : "members"} from the Clerk of the House member list.`]);
+  const listed = sens.length + reps.length;
   faq.push([`How many members of Congress does ${name} have?`,
-    `${seats + 2} in all: two senators and ${seats} ${seats === 1 ? "representative" : "representatives"}.`]);
+    `${name} has ${seats + 2} seats in Congress: two in the Senate and ${seats} in the House of Representatives.` +
+    (listed !== seats + 2 ? ` This page lists ${listed} current ${listed === 1 ? "member" : "members"}.` : "")]);
   return faq;
 }
 
