@@ -152,6 +152,44 @@ function seatRulesSection(code) {
 <p class="src">Sources: House Rules and Manual, 119th Congress, <a href="${HOUSE_MANUAL_RULE_III}" rel="noopener">Rule III, clause 3</a> and <a href="${HOUSE_MANUAL_RULE_XVIII}" rel="noopener">Rule XVIII, clause 6(h)</a> (Government Publishing Office).</p></section>`;
 }
 
+// House seats per state from the 2020 Census apportionment, U.S. Census
+// Bureau Table 1 "Apportionment Population and Number of Representatives by
+// State: 2020 Census" (435 in total). In force for the 2022 to 2030 elections.
+const CENSUS_APPORTIONMENT_URL = "https://www.census.gov/data/tables/2020/dec/2020-apportionment-data.html";
+const CONSTITUTION_ART1_SEC3_URL = "https://constitution.congress.gov/browse/article-1/section-3/";
+export const HOUSE_SEATS_2020 = {
+  AL: 7, AK: 1, AZ: 9, AR: 4, CA: 52, CO: 8, CT: 5, DE: 1, FL: 28, GA: 14,
+  HI: 2, ID: 2, IL: 17, IN: 9, IA: 4, KS: 4, KY: 6, LA: 6, ME: 2, MD: 8,
+  MA: 9, MI: 13, MN: 8, MS: 4, MO: 8, MT: 2, NE: 3, NV: 4, NH: 2, NJ: 12,
+  NM: 3, NY: 26, NC: 14, ND: 1, OH: 15, OK: 5, OR: 6, PA: 17, RI: 2, SC: 7,
+  SD: 1, TN: 9, TX: 38, UT: 4, VT: 1, VA: 11, WA: 10, WV: 2, WI: 8, WY: 1,
+};
+
+function listNames(ms) {
+  const n = ms.map((m) => m.full_name);
+  if (n.length <= 1) return n.join("");
+  return `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
+
+// The questions people search about a state's delegation, answered from the
+// Constitution, the Census apportionment table and the members listed on the
+// page. States only; territories and DC have their own seat section.
+export function stateFaq(code, name, sens, reps) {
+  const seats = HOUSE_SEATS_2020[code];
+  if (!seats) return [];
+  const faq = [];
+  faq.push([`How many U.S. senators does ${name} have?`,
+    `${name} has two U.S. senators, as every state does under Article I, Section 3 of the Constitution.` +
+    (sens.length === 2 ? ` They are ${listNames(sens)}.` : sens.length ? ` On the current Senate roll: ${listNames(sens)}.` : "")]);
+  faq.push([`How many representatives does ${name} have in the U.S. House?`,
+    `${name} has ${seats} ${seats === 1 ? "seat" : "seats"} in the U.S. House of Representatives under the apportionment based on the 2020 Census.` +
+    (seats === 1 ? ` The seat represents the whole state (at large).` : "") +
+    ` This page lists ${reps.length} House ${reps.length === 1 ? "member" : "members"} from the Clerk of the House member list.`]);
+  faq.push([`How many members of Congress does ${name} have?`,
+    `${seats + 2} in all: two senators and ${seats} ${seats === 1 ? "representative" : "representatives"}.`]);
+  return faq;
+}
+
 export async function statePage(code) {
   const name = STATES[code];
   if (!name) return null;
@@ -179,16 +217,29 @@ export async function statePage(code) {
   ]);
 
   const path = statePath(code);
+  const faq = isState ? stateFaq(code, name, sens, reps) : [];
+  const faqSection = faq.length ? `<section class="card"><h2>Questions people ask about ${esc(possessive(name))} delegation</h2>
+<dl class="faq">${faq.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>
+<p class="src">Sources: <a href="${CONSTITUTION_ART1_SEC3_URL}" rel="noopener">U.S. Constitution, Article I, Section 3</a> (Congress.gov); <a href="${CENSUS_APPORTIONMENT_URL}" rel="noopener">2020 Census apportionment results, Table 1</a> (U.S. Census Bureau); <a href="https://clerk.house.gov/Members" rel="noopener">Clerk of the House member list</a>.</p></section>` : "";
+  const schema = [{
+    "@context": "https://schema.org", "@type": "ItemList",
+    name: `${name} members of Congress`, numberOfItems: members.length,
+    itemListElement: [...sens, ...reps].map((m, i) => ({
+      "@type": "ListItem", position: i + 1, name: m.full_name, url: ORIGIN + memberPath(m),
+    })),
+  }];
+  if (faq.length) {
+    schema.push({
+      "@context": "https://schema.org", "@type": "FAQPage",
+      mainEntity: faq.map(([q, a]) => ({
+        "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a },
+      })),
+    });
+  }
   return page({
     title, description, path, active: "congress",
     crumbs: [["Home", "/"], ["Congress", "/congress"], [name, path]],
-    schema: [{
-      "@context": "https://schema.org", "@type": "ItemList",
-      name: `${name} members of Congress`, numberOfItems: members.length,
-      itemListElement: [...sens, ...reps].map((m, i) => ({
-        "@type": "ListItem", position: i + 1, name: m.full_name, url: ORIGIN + memberPath(m),
-      })),
-    }],
+    schema,
     hero: `<p class="kicker">119th Congress</p>
 <h1>${esc(name)} in Congress</h1>
 <p class="lede">${esc(possessive(name))} delegation: ${esc(parts.join(" and "))}. Open any member for attendance, campaign money, donors, committees and sponsored bills.</p>
@@ -196,6 +247,7 @@ export async function statePage(code) {
     body: `${sens.length ? `<section class="card"><h2>U.S. Senators for ${esc(name)}</h2><p class="sub">Senators represent the whole state.</p><div class="grid g2">${sens.map(memberCard).join("")}</div></section>` : ""}
 ${reps.length ? `<section class="card"><h2>${isState ? `U.S. Representatives for ${esc(name)}` : `${esc(name)} in the U.S. House`}</h2><p class="sub">${isState ? "One member per congressional district." : "Territories and the District of Columbia send one non-voting member to the House."}</p><div class="grid g2">${reps.map(memberCard).join("")}</div></section>` : ""}
 ${isState ? "" : seatRulesSection(code)}
+${faqSection}
 <p class="note">Attendance shows roll call votes on file here for the ${SESSION_LABEL}. Sources: Congress.gov, the Clerk of the House and Senate.gov.</p>
 ${cta(`Live in ${name}?`, "Enter your address to confirm your district, then put your own position on the bills your members are voting on.", "/", "Find my representative", "/vote", "Vote on bills")}`,
   });
@@ -396,7 +448,7 @@ ${m.photo_url ? `<img src="${esc(m.photo_url)}" alt="Official portrait of ${esc(
 <div class="card stat"><b>${hasReceipts ? esc(money(latest.receipts)) : (m.first_term_start ? yearOf(m.first_term_start) : "")}</b><span>${hasReceipts ? `${latest.cycle} cycle receipts` : (m.first_term_start ? "First took office" : "")}</span>${hasReceipts ? "<small>FEC filings</small>" : ""}</div>
 </div>` : "";
 
-  const record = stats ? `<section class="card"><h2>${esc(possessive(name))} voting attendance</h2>
+  const record = stats ? `<section class="card"><h2>${esc(possessive(name))} voting record and attendance</h2>
 <p class="sub">Roll call votes on file here for the ${SESSION_LABEL}${stats.last_vote_date ? `, through ${esc(fmtDate(stats.last_vote_date))}` : ""}.</p>
 <div class="prose"><p>${esc(hon)} ${esc(m.last_name)} cast <strong>${num(stats.votes_cast)}</strong> of <strong>${num(stats.votes_total)}</strong> recorded votes, a participation rate of <strong>${att}%</strong>, and missed ${num(stats.votes_missed)}. Of the votes cast, ${num(stats.yes_votes)} were yes and ${num(stats.no_votes)} were no${Number(stats.present_votes) > 0 ? `, with ${num(stats.present_votes)} recorded as present` : ""}.</p></div>
 <p class="src">Source: ${m.chamber === "senate" ? `<a href="https://www.senate.gov/legislative/votes_new.htm" rel="noopener">Senate.gov roll call votes</a>` : `<a href="https://clerk.house.gov/Votes" rel="noopener">Clerk of the House roll call votes</a> via Congress.gov`}. <a href="/roll-calls">See every roll call with every name attached</a>.</p></section>` : "";
