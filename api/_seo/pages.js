@@ -178,6 +178,20 @@ export function stateFaq(code, name, sens, reps) {
   const seats = HOUSE_SEATS_2020[code];
   if (!seats) return [];
   const faq = [];
+  // "Who are <State>'s senators and representatives": names straight from the
+  // members listed on the page (Senate.gov roll and Clerk member list).
+  const repNames = reps.map((m) => {
+    const seat = seatLabel(m);
+    if (seat === "At-Large District" || seats === 1) return `${m.full_name} (at large)`;
+    return /District$/.test(seat) ? `${m.full_name} (${seat})` : m.full_name;
+  });
+  const listAll = (n) => n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+  const whoBits = [];
+  if (sens.length === 2) whoBits.push(`${possessive(name)} U.S. senators are ${listNames(sens)}.`);
+  else if (sens.length) whoBits.push(`On the current Senate roll, ${possessive(name)} U.S. senator is ${listNames(sens)}.`);
+  if (reps.length === 1) whoBits.push(`${possessive(name)} member of the U.S. House of Representatives is ${repNames[0]}.`);
+  else if (reps.length) whoBits.push(`${possessive(name)} members of the U.S. House of Representatives are ${listAll(repNames)}.`);
+  if (whoBits.length) faq.push([`Who are ${possessive(name)} senators and representatives?`, whoBits.join(" ")]);
   faq.push([`How many U.S. senators does ${name} have?`,
     `${name} has two seats in the U.S. Senate, as every state does under Article I, Section 3 of the Constitution.` +
     (sens.length === 2 ? ` They are ${listNames(sens)}.` : sens.length ? ` On the current Senate roll: ${listNames(sens)}.` : "")]);
@@ -375,6 +389,12 @@ export async function memberPage(m) {
     (m.first_term_start ? ` ${name} first took office in Congress on ${fmtDate(m.first_term_start)}.` : "") +
     (m.term_end ? ` The current term ends on ${fmtDate(m.term_end)}.` : "")]);
   if (stats) {
+    // "<member> voting record": the totals the record section prints, as one answer.
+    faq.push([`What is ${possessive(name)} voting record?`,
+      `In the ${SESSION_LABEL}, roll call records on file here show ${name} voted yes ${num(stats.yes_votes)} times and no ${num(stats.no_votes)} times` +
+      (Number(stats.present_votes) > 0 ? `, and was recorded as present ${num(stats.present_votes)} times` : "") +
+      `, casting ${num(stats.votes_cast)} of ${num(stats.votes_total)} recorded votes and missing ${num(stats.votes_missed)}.` +
+      ` Each roll call, with every member's vote, is published by ${m.chamber === "senate" ? "Senate.gov" : "the Clerk of the House"}.`]);
     faq.push([`How often does ${name} vote?`,
       `In the ${SESSION_LABEL}, ${name} cast ${num(stats.votes_cast)} of the ${num(stats.votes_total)} roll call votes on file here and missed ${num(stats.votes_missed)}, a participation rate of ${att}%.` +
       (stats.last_vote_date ? ` This count runs through ${fmtDate(stats.last_vote_date)}.` : "")]);
