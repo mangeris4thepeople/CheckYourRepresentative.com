@@ -1,6 +1,6 @@
 {
   "packageId": "com.checkyourrepresentative.app",
-  "host": "checkyourrepresentative.com",
+  "host": "www.checkyourrepresentative.com",
   "name": "Check Your Representative",
   "launcherName": "CheckYourRep",
   "display": "standalone",
@@ -10,12 +10,12 @@
   "navigationDividerColor": "#C9A227",
   "backgroundColor": "#FBF7EC",
   "startUrl": "/",
-  "iconUrl": "https://checkyourrepresentative.com/icons/icon-512.png",
-  "maskableIconUrl": "https://checkyourrepresentative.com/icons/icon-512-maskable.png",
+  "iconUrl": "https://www.checkyourrepresentative.com/icons/icon-512.png",
+  "maskableIconUrl": "https://www.checkyourrepresentative.com/icons/icon-512-maskable.png",
   "splashScreenFadeOutDuration": 300,
-  "appVersionName": "1.0.0",
+  "appVersion": "1.0.0",
   "appVersionCode": 1,
-  "minSdkVersion": 21,
+  "minSdkVersion": 24,
   "orientation": "default",
   "fallbackType": "customtabs",
   "enableNotifications": false,
@@ -23,26 +23,26 @@
   "shortcuts": [
     {
       "name": "Vote on Bills",
-      "short_name": "Vote",
-      "url": "https://checkyourrepresentative.com/?tab=vote",
-      "chosenIconUrl": "https://checkyourrepresentative.com/icons/icon-192.png"
+      "url": "https://www.checkyourrepresentative.com/?tab=vote",
+      "chosenIconUrl": "https://www.checkyourrepresentative.com/icons/icon-192.png",
+      "shortName": "Vote"
     },
     {
       "name": "Follow the Money",
-      "short_name": "Money",
-      "url": "https://checkyourrepresentative.com/?tab=followthemoney",
-      "chosenIconUrl": "https://checkyourrepresentative.com/icons/icon-192.png"
+      "url": "https://www.checkyourrepresentative.com/?tab=followthemoney",
+      "chosenIconUrl": "https://www.checkyourrepresentative.com/icons/icon-192.png",
+      "shortName": "Money"
     },
     {
-      "name": "Know Your Judge",
-      "short_name": "Judges",
-      "url": "https://checkyourrepresentative.com/?tab=judges",
-      "chosenIconUrl": "https://checkyourrepresentative.com/icons/icon-192.png"
+      "name": "Roll Calls",
+      "url": "https://www.checkyourrepresentative.com/?tab=rollcalls",
+      "chosenIconUrl": "https://www.checkyourrepresentative.com/icons/icon-192.png",
+      "shortName": "Roll Calls"
     }
   ],
   "signingKey": {
     "path": "./android.keystore",
     "alias": "upload"
   },
-  "webManifestUrl": "https://checkyourrepresentative.com/manifest.webmanifest"
+  "webManifestUrl": "https://www.checkyourrepresentative.com/manifest.webmanifest"
 }

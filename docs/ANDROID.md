@@ -14,10 +14,15 @@ first run. Node 18+ required.
 ```
 npm install -g @bubblewrap/cli
 cd twa
-bubblewrap init --manifest https://checkyourrepresentative.com/manifest.webmanifest
+bubblewrap init --manifest https://www.checkyourrepresentative.com/manifest.webmanifest
 ```
 
 Init reads the live web manifest and this folder's `twa-manifest.json`.
+
+**Host must be www.** The apex checkyourrepresentative.com 308 redirects to
+www.checkyourrepresentative.com, and Digital Asset Links does not follow
+redirects. Every URL in `twa-manifest.json` uses the www host for that
+reason; an apex host means the app never goes full screen.
 Accept the defaults it prefills from those files (package id
 `com.checkyourrepresentative.app`, name, colors).
 
@@ -45,18 +50,22 @@ Rules that protect the app listing:
 
 ## Play App Signing and assetlinks
 
+`public/.well-known/assetlinks.json` already lists the SHA-256 of the
+upload key (alias `upload`, created Dec 4, 2026), so a locally installed
+test APK signed with that key runs full screen.
+
 1. Build and upload the first AAB (below). Play Console enrolls the app in
    Play App Signing automatically for new apps.
 2. In Play Console open Setup, App signing, and copy the SHA-256 fingerprint
    of the APP SIGNING key certificate (not the upload key).
-3. Put that fingerprint into `public/.well-known/assetlinks.json` in place
-   of REPLACE_WITH_PLAY_APP_SIGNING_SHA256_FINGERPRINT, commit, push. Vercel
-   serves the file at
-   https://checkyourrepresentative.com/.well-known/assetlinks.json with
-   content type application/json.
-4. Digital Asset Links is what removes the browser chrome. Until the
-   fingerprint matches, the app opens with a URL bar; after it matches, it
-   runs full screen. Verify with:
+3. ADD that fingerprint as a second entry in the
+   `sha256_cert_fingerprints` array of `public/.well-known/assetlinks.json`
+   (keep the upload key entry), commit, push. Vercel serves the file at
+   https://www.checkyourrepresentative.com/.well-known/assetlinks.json with
+   content type application/json. Confirm it returns 200 with no redirect.
+4. Digital Asset Links is what removes the browser chrome. Until a
+   fingerprint matches the installed app's signer, the app opens with a URL
+   bar; after it matches, it runs full screen. Verify with:
    https://developers.google.com/digital-asset-links/tools/generator
 
 ## Building the release artifact
@@ -73,6 +82,16 @@ build, confirm the generated `targetSdkVersion` is at least **35** (Android
 roughly every August (API 36 expected required for new submissions after
 Aug 31, 2026). If bubblewrap generated a lower target, update the CLI and
 rebuild before uploading.
+
+If `bubblewrap build` stops with "stderr maxBuffer length exceeded", the
+Gradle project is already generated; build it directly instead:
+
+```
+./gradlew bundleRelease assembleRelease
+```
+
+then sign the bundle with `jarsigner` and the APK with `zipalign` plus
+`apksigner` (build-tools 36.1.0 or later), using the same upload key.
 
 Outputs `app-release-bundle.aab` (upload this to Play) and an
 `app-release-signed.apk` for local emulator testing:

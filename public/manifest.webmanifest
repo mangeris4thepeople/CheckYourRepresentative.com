@@ -27,9 +27,9 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Know Your Judge",
-      "short_name": "Judges",
-      "url": "/?tab=judges",
+      "name": "Roll Calls",
+      "short_name": "Roll Calls",
+      "url": "/?tab=rollcalls",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
