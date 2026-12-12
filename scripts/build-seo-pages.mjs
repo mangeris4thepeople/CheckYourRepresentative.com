@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { ROUTE_META } from "../src/lib/seo.js";
 import * as COPY from "../src/content/siteCopy.js";
 import { STATES, statePath, ORIGIN, SITE } from "../api/_seo/util.js";
+import { SOCIAL_LINKS } from "../src/content/social.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
@@ -210,6 +211,7 @@ homeHtml = withSchema(homeHtml, [
     name: "Check Your Representative", legalName: "We The People Inc.", url: `${ORIGIN}/`,
     logo: `${ORIGIN}/icons/icon-512.png`, email: "info@checkyourrepresentative.com",
     description: "Non-partisan voter education: how Congress votes, who funds it, and what constituents think.",
+    sameAs: SOCIAL_LINKS.map(l => l.href),
   },
 ]);
 writeFileSync(shellPath, homeHtml);

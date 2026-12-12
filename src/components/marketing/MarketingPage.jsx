@@ -10,6 +10,7 @@
 // =============================================================================
 import React from "react";
 import ContactUsForm from "../ContactUsForm.jsx";
+import SocialLinks from "../SocialLinks.jsx";
 import "../../styles/theme.css";
 
 const NAV = [
@@ -84,6 +85,7 @@ export default function MarketingPage({ active, onNavigate, onEnter, title, kick
               Non-partisan voter education. Bill data from Congress.gov, 119th Congress.<br />
               Not affiliated with any political party.
             </div>
+            <SocialLinks style={{ marginTop: 16 }} />
             <div style={{ marginTop: 14, display: "inline-block", fontSize: 13, fontWeight: 700, color: "#fff",
                           border: "1px solid rgba(255,255,255,.3)", borderRadius: 16, padding: "6px 10px" }}>
               Published by We The People Inc.
