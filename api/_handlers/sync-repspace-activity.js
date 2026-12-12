@@ -54,6 +54,9 @@ import { ensureSchema } from "./sync-repspace.js";
 const CONGRESS_API_KEY = process.env.CONGRESS_API_KEY;
 const CONGRESS = 119;
 const SESSION = 2;
+// The Clerk files roll calls by session year (a session can run into early
+// January of the next year), so the year comes from the session, not the vote date.
+const SESSION_YEAR = 1789 + 2 * (CONGRESS - 1) + SESSION - 1; // 2026
 const TIME_BUDGET_MS = 40_000;
 const SENATE_DEFAULT_VOTES = 100;
 const SENATE_MAX_VOTES = 300;
@@ -320,7 +323,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
       question: meta.voteQuestion || null,
       result: meta.result || null,
       measure: meta.legislationType && meta.legislationNumber ? `${meta.legislationType} ${meta.legislationNumber}` : null,
-      sourceUrl: `https://clerk.house.gov/Votes/${(voteDate || "").slice(0, 4) || "2026"}${next}`,
+      sourceUrl: `https://clerk.house.gov/Votes/${SESSION_YEAR}${next}`,
     };
     for (const m of results) {
       // The members payload carries bioguideID; fall back to nothing rather
@@ -407,7 +410,7 @@ async function crawlSenateVotes(members, maxVotes, left) {
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
     const senateRoll = {
       chamber: "senate", roll: next, voteDate,
-      question: decode(tag(xml, "vote_question_text")) || decode(tag(xml, "question")) || null,
+      question: decode(tag(xml, "question")) || decode(tag(xml, "vote_question_text")) || null,
       result: decode(tag(xml, "vote_result")) || null,
       measure: decode(tag(xml, "document_name")) || null,
       sourceUrl: url.replace(/\.xml$/, ".htm"),

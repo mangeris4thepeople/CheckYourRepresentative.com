@@ -486,7 +486,7 @@ ${m.photo_url ? `<img src="${esc(m.photo_url)}" alt="Official portrait of ${esc(
   const latestVotes = positions.length ? `<section class="card"><h2>${esc(possessive(name))} latest roll call votes</h2>
 <p class="sub">The ${positions.length === 1 ? "most recent roll call" : `${positions.length} most recent roll calls`} on file here, with ${esc(possessive(`${hon} ${m.last_name}`))} vote as the official record shows it.</p>
 <div class="scroll"><table><thead><tr><th>Date</th><th>Roll call</th><th>Question</th><th>Measure</th><th>Result</th><th>Vote</th></tr></thead><tbody>
-${positions.map((v) => `<tr><td>${esc(v.vote_date ? fmtDate(v.vote_date) : "")}</td><td><a href="${esc(v.source_url)}" rel="noopener">${num(v.roll)}</a></td><td>${esc(v.question || "")}</td><td>${esc(v.measure || "")}</td><td>${esc(v.result || "")}</td><td><strong>${esc(v.vote_cast || "")}</strong></td></tr>`).join("")}
+${positions.map((v) => `<tr><td>${esc(v.vote_date ? fmtDate(v.vote_date) : "")}</td><td><a href="${esc(v.source_url)}" rel="noopener">${esc(String(v.roll))}</a></td><td>${esc(v.question || "")}</td><td>${esc(v.measure || "")}</td><td>${esc(v.result || "")}</td><td><strong>${esc(v.vote_cast || "")}</strong></td></tr>`).join("")}
 </tbody></table></div>
 <p class="src">Source: ${m.chamber === "senate" ? "Senate.gov roll call votes" : "Clerk of the House roll call votes via Congress.gov"}. Each roll call number links to the official record.</p></section>` : "";
 
