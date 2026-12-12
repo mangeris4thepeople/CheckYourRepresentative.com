@@ -36,6 +36,16 @@
 // matching, up to SENATE_DEFAULT_VOTES a run, so every senator is counted the
 // same way. Pages state the date the count runs through while it catches up.
 //
+// Vote positions (2026-12-12): each crawl also keeps every seated member's
+// position on each roll call it counts in rs_vote_positions (the vote as the
+// roll call records it, with the question, result and measure the same
+// source prints, and the official roll call page). Member pages list the
+// latest 10. Rows start with the first roll call crawled after this change;
+// earlier roll calls are counted in rs_stats but have no stored position.
+// Writing positions can never stop or repeat the count: the insert ignores
+// rows it already has, and a failed insert is logged in the response
+// (positionErrors) while the counters and cursor go on as before.
+//
 // Requires CONGRESS_API_KEY. Reached only through api/cron.js (CRON_SECRET).
 // =============================================================================
 import { sql, hasDb } from "../_db.js";
@@ -285,6 +295,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
   let cursor = await getCursor(cursorKey);
   let processed = 0;
   let stopped = "cap";
+  let positionErrors = 0;
   const skipped = [];
 
   while (processed < maxVotes) {
@@ -302,7 +313,15 @@ async function crawlHouseVotes(members, maxVotes, left) {
 
     const deltas = new Map();
     const hold = [];
+    const positions = [];
     const voteDate = (meta.startDate || "").slice(0, 10) || null;
+    const houseRoll = {
+      chamber: "house", roll: next, voteDate,
+      question: meta.voteQuestion || null,
+      result: meta.result || null,
+      measure: meta.legislationType && meta.legislationNumber ? `${meta.legislationType} ${meta.legislationNumber}` : null,
+      sourceUrl: `https://clerk.house.gov/Votes/${(voteDate || "").slice(0, 4) || "2026"}${next}`,
+    };
     for (const m of results) {
       // The members payload carries bioguideID; fall back to nothing rather
       // than a name guess, House last names collide too often.
@@ -316,7 +335,9 @@ async function crawlHouseVotes(members, maxVotes, left) {
         continue;
       }
       addDelta(deltas, id, m.voteCast, voteDate);
+      positions.push({ ...houseRoll, id, voteCast: m.voteCast || "" });
     }
+    positionErrors += await keepPositions(positions);
     await applyDeltas(deltas);
     await holdVotes(hold);
     cursor = next;
@@ -324,7 +345,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
     processed++;
   }
 
-  return { processed, cursor, stopped, unmatchedRows: skipped.length, heldSeeded: seeded, heldReleased: held.released, heldMembers: held.members };
+  return { processed, cursor, stopped, positionErrors, unmatchedRows: skipped.length, heldSeeded: seeded, heldReleased: held.released, heldMembers: held.members };
 }
 
 // ---- senate ----
@@ -356,6 +377,7 @@ async function crawlSenateVotes(members, maxVotes, left) {
   let byLis = 0;
   let byName = 0;
   let stopped = "cap";
+  let positionErrors = 0;
 
   while (processed < maxVotes) {
     if (left() <= 8000) { stopped = "time"; break; }
@@ -381,7 +403,15 @@ async function crawlSenateVotes(members, maxVotes, left) {
     }
 
     const deltas = new Map();
+    const positions = [];
     const voteDate = parseSenateDate(tag(xml, "vote_date"));
+    const senateRoll = {
+      chamber: "senate", roll: next, voteDate,
+      question: decode(tag(xml, "vote_question_text")) || decode(tag(xml, "question")) || null,
+      result: decode(tag(xml, "vote_result")) || null,
+      measure: decode(tag(xml, "document_name")) || null,
+      sourceUrl: url.replace(/\.xml$/, ".htm"),
+    };
     for (const b of blocks) {
       // A senator who has left the Senate is not active here and stays
       // unmatched: their votes are not credited to anyone else. The name
@@ -396,14 +426,16 @@ async function crawlSenateVotes(members, maxVotes, left) {
       }
       if (!id) { unmatched++; continue; }
       addDelta(deltas, id, tag(b, "vote_cast"), voteDate);
+      positions.push({ ...senateRoll, id, voteCast: decode(tag(b, "vote_cast")) });
     }
+    positionErrors += await keepPositions(positions);
     await applyDeltas(deltas);
     cursor = next;
     await setCursor(cursorKey, cursor);
     processed++;
   }
 
-  return { processed, cursor, stopped, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
+  return { processed, cursor, stopped, positionErrors, recount, lisIds: lisMap.size, matchedByLis: byLis, matchedByName: byName, unmatchedRows: unmatched };
 }
 
 // A fetch that cannot finish inside the time left, headers or body, returns
@@ -439,6 +471,58 @@ function addDelta(deltas, id, voteCast, voteDate) {
   else d.missed++;
   if (voteDate) d.date = voteDate;
   deltas.set(id, d);
+}
+
+// ---- vote positions (see the header note of 2026-12-12) ----
+
+let positionsTableReady = false;
+
+async function ensurePositionsTable() {
+  if (positionsTableReady) return;
+  await sql`
+    CREATE TABLE IF NOT EXISTS rs_vote_positions (
+      bioguide_id TEXT NOT NULL,
+      chamber     TEXT NOT NULL,
+      congress    INT NOT NULL,
+      session     INT NOT NULL,
+      roll        INT NOT NULL,
+      vote_date   DATE,
+      vote_cast   TEXT,
+      question    TEXT,
+      result      TEXT,
+      measure     TEXT,
+      source_url  TEXT NOT NULL,
+      kept_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (bioguide_id, chamber, congress, session, roll)
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS rs_vote_positions_member_idx
+            ON rs_vote_positions (bioguide_id, vote_date DESC, roll DESC)`;
+  positionsTableReady = true;
+}
+
+// Returns 0 when the rows are kept (or were already there), 1 on failure.
+// Never throws: positions are a list for readers, the counters are the record.
+async function keepPositions(rows) {
+  if (!rows.length) return 0;
+  try {
+    await ensurePositionsTable();
+    await sql.query(
+      `INSERT INTO rs_vote_positions (bioguide_id, chamber, congress, session, roll, vote_date,
+                                      vote_cast, question, result, measure, source_url)
+       SELECT u.id, u.chamber, $1::int, $2::int, u.roll, u.vote_date, u.vote_cast, u.question, u.result, u.measure, u.source_url
+       FROM unnest($3::text[], $4::text[], $5::int[], $6::date[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[])
+            AS u(id, chamber, roll, vote_date, vote_cast, question, result, measure, source_url)
+       ON CONFLICT (bioguide_id, chamber, congress, session, roll) DO NOTHING`,
+      [CONGRESS, SESSION,
+        rows.map(r => r.id), rows.map(r => r.chamber), rows.map(r => r.roll), rows.map(r => r.voteDate),
+        rows.map(r => r.voteCast), rows.map(r => r.question), rows.map(r => r.result),
+        rows.map(r => r.measure), rows.map(r => r.sourceUrl)],
+    );
+    return 0;
+  } catch (err) {
+    console.error("rs_vote_positions insert failed:", err);
+    return 1;
+  }
 }
 
 async function applyDeltas(deltas) {

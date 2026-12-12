@@ -306,7 +306,7 @@ export async function memberPage(m) {
     ? Promise.resolve([])
     : sql`SELECT name FROM representatives WHERE district = ${m.district || ""}`;
 
-  const [statsRows, totalsRaw, donorsRaw, committees, bills, delegation, seatRows] = await Promise.all([
+  const [statsRows, totalsRaw, donorsRaw, committees, bills, delegation, seatRows, positions] = await Promise.all([
     safe(sql`SELECT congress, votes_total, votes_cast, votes_missed, yes_votes, no_votes, present_votes,
                     last_vote_date, sponsored_total, updated_at
              FROM rs_stats WHERE bioguide_id = ${bio}`),
@@ -326,6 +326,13 @@ export async function memberPage(m) {
              FROM rs_members m LEFT JOIN rs_stats s ON s.bioguide_id = m.bioguide_id
              WHERE m.active AND m.state = ${m.state} AND m.bioguide_id <> ${bio}`),
     safe(seatQ),
+    // Latest positions kept by the vote sync (rs_vote_positions, from
+    // 2026-12-12 on). The table appears on the first sync run after that
+    // change; until then this query fails and the section is left out.
+    safe(sql`SELECT roll, vote_date, vote_cast, question, result, measure, source_url
+             FROM rs_vote_positions
+             WHERE bioguide_id = ${bio} AND chamber = ${m.chamber === "senate" ? "senate" : "house"}
+             ORDER BY vote_date DESC NULLS LAST, roll DESC LIMIT 10`),
   ]);
   const seatHolder = seatRows[0]?.name;
   const moneyIsTheirs = m.chamber === "senate" || !seatHolder || sameMember(seatHolder, m.last_name);
@@ -475,6 +482,14 @@ ${m.photo_url ? `<img src="${esc(m.photo_url)}" alt="Official portrait of ${esc(
 <div class="prose"><p>${esc(hon)} ${esc(m.last_name)} cast <strong>${num(stats.votes_cast)}</strong> of <strong>${num(stats.votes_total)}</strong> recorded votes, a participation rate of <strong>${att}%</strong>, and missed ${num(stats.votes_missed)}. Of the votes cast, ${num(stats.yes_votes)} were yes and ${num(stats.no_votes)} were no${Number(stats.present_votes) > 0 ? `, with ${num(stats.present_votes)} recorded as present` : ""}.</p></div>
 <p class="src">Source: ${m.chamber === "senate" ? `<a href="https://www.senate.gov/legislative/votes_new.htm" rel="noopener">Senate.gov roll call votes</a>` : `<a href="https://clerk.house.gov/Votes" rel="noopener">Clerk of the House roll call votes</a> via Congress.gov`}. <a href="/roll-calls">See every roll call with every name attached</a>.</p></section>` : "";
 
+  // Each position exactly as the roll call records it, with the official page.
+  const latestVotes = positions.length ? `<section class="card"><h2>${esc(possessive(name))} latest roll call votes</h2>
+<p class="sub">The ${positions.length === 1 ? "most recent roll call" : `${positions.length} most recent roll calls`} on file here, with ${esc(possessive(`${hon} ${m.last_name}`))} vote as the official record shows it.</p>
+<div class="scroll"><table><thead><tr><th>Date</th><th>Roll call</th><th>Question</th><th>Measure</th><th>Result</th><th>Vote</th></tr></thead><tbody>
+${positions.map((v) => `<tr><td>${esc(v.vote_date ? fmtDate(v.vote_date) : "")}</td><td><a href="${esc(v.source_url)}" rel="noopener">${num(v.roll)}</a></td><td>${esc(v.question || "")}</td><td>${esc(v.measure || "")}</td><td>${esc(v.result || "")}</td><td><strong>${esc(v.vote_cast || "")}</strong></td></tr>`).join("")}
+</tbody></table></div>
+<p class="src">Source: ${m.chamber === "senate" ? "Senate.gov roll call votes" : "Clerk of the House roll call votes via Congress.gov"}. Each roll call number links to the official record.</p></section>` : "";
+
   const moneySection = totals.length ? `<section class="card"><h2>Campaign money</h2>
 <p class="sub">Totals on file with the Federal Election Commission for ${esc(possessive(name))} campaign, by two-year cycle.</p>
 <div class="scroll"><table><thead><tr><th>Cycle</th><th class="n">Receipts</th><th class="n">Spent</th><th class="n">From individuals</th><th class="n">From PACs</th><th class="n">Cash on hand</th></tr></thead><tbody>
@@ -525,7 +540,7 @@ ${others.length > 12 ? `<p class="src"><a href="${statePath(m.state)}">All ${oth
     title, description, path, active: "congress", ogType: "profile",
     crumbs: [["Home", "/"], ["Congress", "/congress"], [stName, statePath(m.state)], [name, path]],
     schema, hero,
-    body: `${statCards}${record}${moneySection}${donorSection}${commSection}${billSection}${contact}${faqSection}${more}
+    body: `${statCards}${record}${latestVotes}${moneySection}${donorSection}${commSection}${billSection}${contact}${faqSection}${more}
 ${cta(`Does ${hon} ${m.last_name} vote the way you would?`, "Read the bills in plain language, record your own position, and compare it with the roll call when the vote happens.", "/vote", "Vote on bills", `/know-your-rep/repspace/${bio}`, "RepSpace profile")}`,
   });
 }
