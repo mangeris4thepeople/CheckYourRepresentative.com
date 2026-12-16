@@ -20,7 +20,7 @@ import { sql } from "../_db.js";
 import { page } from "./layout.js";
 import { sameMember } from "../_fec_crosswalk.js";
 import {
-  ORIGIN, SITE, STATES, esc, clean, clip, fitTitle, fitSentences, DESC_MAX, kebab, money, num, pct, fmtDate, isoDate, yearOf,
+  ORIGIN, SITE, STATES, esc, clean, clip, fitTitle, fitSentences, DESC_MAX, kebab, money, num, pct, fmtDate, isoDate, isoDateTime, yearOf,
   memberPath, memberSlug, memberTag, statePath, stateSlug, billPath, partyLetter, honorific,
   roleLine, seatLabel, billLabel, billKind, congressGovBillUrl, ordinal,
 } from "./util.js";
@@ -438,7 +438,7 @@ export async function memberPage(m) {
     },
     telephone: m.phone || undefined,
   };
-  const modified = isoDate(stats?.updated_at) || isoDate(m.synced_at);
+  const modified = isoDateTime(stats?.updated_at) || isoDateTime(m.synced_at);
   const schema = [{
     "@context": "https://schema.org", "@type": "ProfilePage",
     url: ORIGIN + path, name: title, description, dateModified: modified || undefined,

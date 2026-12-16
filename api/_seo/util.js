@@ -152,6 +152,20 @@ export function isoDate(v) {
   const p = ymd(v);
   return p ? `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}` : null;
 }
+// Full ISO 8601 date-time with a time zone, as Google requires for
+// ProfilePage dateCreated and dateModified (a bare date is reported as an
+// invalid datetime). Timestamps keep their real time in UTC; date-only
+// values are pinned to midnight UTC so the calendar day never shifts.
+export function isoDateTime(v) {
+  if (!v) return null;
+  const hasTime = v instanceof Date || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(String(v));
+  if (hasTime) {
+    const d = v instanceof Date ? v : new Date(String(v).replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00"));
+    if (!isNaN(d.getTime())) return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+  const day = isoDate(v);
+  return day ? `${day}T00:00:00Z` : null;
+}
 export function yearOf(v) { const p = ymd(v); return p ? p.y : null; }
 
 // A missing amount is unknown, not zero: Number(null) is 0, so stop here and
