@@ -373,7 +373,7 @@ function Profile({ bioguide, onBack }) {
                   ["Votes cast", String(stats.votes_cast)],
                   ["Missed", String(stats.votes_missed)],
                   ["Voted Yes / No / Present", `${stats.yes_votes} / ${stats.no_votes} / ${stats.present_votes}`],
-                ]} note="Counted from the official roll call record, House via Congress.gov, Senate via senate.gov." />
+                ]} note="Counted from the official roll call record, House from the Clerk of the House, Senate from senate.gov." />
               )}
             </td>
 

@@ -2,11 +2,12 @@
 // GET /api/cron?op=sync-repspace-activity - RepSpace vote stats + wall posts.
 //
 // Daily incremental crawl, three chunks under one time budget:
-//   1. House roll calls: walks forward from a cursor through the same
-//      Congress.gov house-vote endpoints the Roll Calls tab reads, and
-//      accumulates per member counters into rs_stats. A vote by a member the
-//      roster has not seated yet is kept in rs_house_held and counted once
-//      the roster seats them (see HOUSE_HELD_SEED).
+//   1. House roll calls: walks forward from a cursor through the official
+//      roll call XML on clerk.house.gov (Congress.gov's house-vote endpoint is
+//      the fallback, see readHouseRoll), and accumulates per member counters
+//      into rs_stats. A vote by a member the roster has not seated yet is kept
+//      in rs_house_held and counted once the roster seats them (see
+//      HOUSE_HELD_SEED).
 //   2. Senate roll calls: same, from the official senate.gov XML. Each
 //      senator in the XML is matched by the LIS member id that senate.gov
 //      prints, mapped to a bioguide id through the public congress-legislators
@@ -46,6 +47,13 @@
 // rows it already has, and a failed insert is logged in the response
 // (positionErrors) while the counters and cursor go on as before.
 //
+// House source (2026-12-16): the House count stood at roll call 333 (December
+// 1, 2026) while the Clerk listed 364. Congress.gov took 18 to 19 seconds to
+// answer for one roll call, over the 15 second limit in timedFetch, so every
+// run stopped at "timeout". The crawl now reads the Clerk's own XML, which
+// carries the same rows (checked on roll calls 333 and 334), and the daily cap
+// is 40 roll calls so a busy week does not leave the count behind.
+//
 // Requires CONGRESS_API_KEY. Reached only through api/cron.js (CRON_SECRET).
 // =============================================================================
 import { sql, hasDb } from "../_db.js";
@@ -58,10 +66,12 @@ const SESSION = 2;
 // January of the next year), so the year comes from the session, not the vote date.
 const SESSION_YEAR = 1789 + 2 * (CONGRESS - 1) + SESSION - 1; // 2026
 const TIME_BUDGET_MS = 40_000;
+const HOUSE_DEFAULT_VOTES = 40;
 const SENATE_DEFAULT_VOTES = 100;
 const SENATE_MAX_VOTES = 300;
 const SENATE_CURSOR_VERSION = "lis";
 const LEGISLATORS_URL = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
+const CLERK_HEADERS = { "User-Agent": "CheckYourRepresentative.com civic education (info@checkyourrepresentative.com)" };
 const SENATE_HEADERS = { "User-Agent": "CheckYourRepresentative.com civic education (info@checkyourrepresentative.com)" };
 
 export default async function handler(req, res) {
@@ -75,7 +85,7 @@ export default async function handler(req, res) {
     await ensureSchema();
     const members = await loadMembers();
 
-    const houseCap = cap(req.query.houseVotes, 6);
+    const houseCap = cap(req.query.houseVotes, HOUSE_DEFAULT_VOTES);
     const senateCap = cap(req.query.senateVotes, SENATE_DEFAULT_VOTES, SENATE_MAX_VOTES);
     const wallCap = cap(req.query.walls, 20);
 
@@ -290,6 +300,80 @@ async function releaseHeldVotes() {
   return { released: rows.reduce((n, r) => n + Number(r.total), 0), members: rows.map(r => r.bioguide_id) };
 }
 
+// One House roll call as { results: [{ id, voteCast }], voteDate, question,
+// result, measure, source }, or { stopped } when there is nothing to count.
+// The Clerk's XML is read first. Congress.gov is asked only when the Clerk
+// does not answer or answers with an error status.
+async function readHouseRoll(roll, left) {
+  const url = `https://clerk.house.gov/evs/${SESSION_YEAR}/roll${String(roll).padStart(3, "0")}.xml`;
+  let r = null;
+  try { r = await timedFetch(url, { headers: CLERK_HEADERS }, left); } catch {}
+  if (r && r.status === 404) return { stopped: "caught-up" };
+  if (r && r.ok) return parseClerkRoll(r.body, roll);
+  return readHouseRollFromCongress(roll, left);
+}
+
+// The Clerk answers a roll call that does not exist yet with a short error
+// document (200, no rollcall-vote element), not a 404. A file whose roll
+// call, congress or session is not the one asked for, or whose member rows do
+// not add up to its own printed totals, is not counted: the cursor stays and
+// the next run reads it again.
+export function parseClerkRoll(xml, roll) {
+  if (!xml.includes("<rollcall-vote>")) return { stopped: "caught-up" };
+  if (parseInt(tag(xml, "rollcall-num"), 10) !== roll || parseInt(tag(xml, "congress"), 10) !== CONGRESS ||
+      parseInt(tag(xml, "session"), 10) !== SESSION) return { stopped: "unexpected-file" };
+  const results = (xml.match(/<recorded-vote>[\s\S]*?<\/recorded-vote>/g) || []).map(b => ({
+    id: (b.match(/<legislator[^>]*\sname-id="([A-Z]\d{6})"/) || [])[1] || null,
+    voteCast: decode(tag(b, "vote")),
+  }));
+  const totals = tag(xml, "totals-by-vote");
+  const printed = ["yea-total", "nay-total", "present-total", "not-voting-total"]
+    .reduce((n, t) => n + (parseInt(tag(totals, t), 10) || 0), 0);
+  if (results.length === 0 || (totals && printed !== results.length)) return { stopped: "incomplete-file" };
+  return {
+    source: "clerk",
+    results,
+    voteDate: parseClerkDate(tag(xml, "action-date")),
+    question: decode(tag(xml, "vote-question")) || null,
+    result: decode(tag(xml, "vote-result")) || null,
+    measure: clerkMeasure(decode(tag(xml, "legis-num"))),
+  };
+}
+
+// "H R 185" to "HR 185", "H CON RES 12" to "HCONRES 12": the form Congress.gov
+// uses and the earlier rows carry. "QUORUM", "JOURNAL" and the like name no
+// measure.
+function clerkMeasure(s) {
+  const m = String(s || "").trim().match(/^((?:H|S)(?: (?:R|RES|J RES|CON RES))?) (\d+)$/);
+  return m ? `${m[1].replace(/ /g, "")} ${m[2]}` : null;
+}
+
+// "2-Dec-2026" to "2026-12-02".
+function parseClerkDate(s) {
+  const m = String(s || "").match(/^(\d{1,2})-([A-Z][a-z]{2})-(\d{4})$/);
+  const month = m ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].indexOf(m[2]) + 1 : 0;
+  return month ? `${m[3]}-${String(month).padStart(2, "0")}-${m[1].padStart(2, "0")}` : null;
+}
+
+async function readHouseRollFromCongress(roll, left) {
+  const url = `https://api.congress.gov/v3/house-vote/${CONGRESS}/${SESSION}/${roll}/members?format=json&limit=450&api_key=${CONGRESS_API_KEY}`;
+  const r = await timedFetch(url, {}, left);
+  if (!r) return { stopped: "timeout" };
+  if (r.status === 404) return { stopped: "caught-up" }; // no such roll call yet
+  if (!r.ok) throw new Error(`congress.gov ${r.status} on house vote ${roll}`);
+  const meta = JSON.parse(r.body).houseRollCallVoteMemberVotes || {};
+  const results = (meta.results || []).map(m => ({ id: m.bioguideID || m.bioguideId || null, voteCast: m.voteCast || "" }));
+  if (results.length === 0) return { stopped: "caught-up" };
+  return {
+    source: "congress",
+    results,
+    voteDate: (meta.startDate || "").slice(0, 10) || null,
+    question: meta.voteQuestion || null,
+    result: meta.result || null,
+    measure: meta.legislationType && meta.legislationNumber ? `${meta.legislationType} ${meta.legislationNumber}` : null,
+  };
+}
+
 async function crawlHouseVotes(members, maxVotes, left) {
   const cursorKey = `house_${CONGRESS}_${SESSION}`;
   await ensureHeldTable();
@@ -300,35 +384,30 @@ async function crawlHouseVotes(members, maxVotes, left) {
   let stopped = "cap";
   let positionErrors = 0;
   const skipped = [];
+  const sources = { clerk: 0, congress: 0 };
 
   while (processed < maxVotes) {
     if (left() <= 8000) { stopped = "time"; break; }
     const next = cursor + 1;
-    const url = `https://api.congress.gov/v3/house-vote/${CONGRESS}/${SESSION}/${next}/members?format=json&limit=450&api_key=${CONGRESS_API_KEY}`;
-    const r = await timedFetch(url, {}, left);
-    if (!r) { stopped = "timeout"; break; }
-    if (r.status === 404) { stopped = "caught-up"; break; } // no such roll call yet
-    if (!r.ok) throw new Error(`congress.gov ${r.status} on house vote ${next}`);
-    const data = JSON.parse(r.body);
-    const meta = data.houseRollCallVoteMemberVotes || {};
-    const results = meta.results || [];
-    if (results.length === 0) { stopped = "caught-up"; break; }
+    const read = await readHouseRoll(next, left);
+    if (read.stopped) { stopped = read.stopped; break; }
+    const { results, voteDate } = read;
+    sources[read.source]++;
 
     const deltas = new Map();
     const hold = [];
     const positions = [];
-    const voteDate = (meta.startDate || "").slice(0, 10) || null;
     const houseRoll = {
       chamber: "house", roll: next, voteDate,
-      question: meta.voteQuestion || null,
-      result: meta.result || null,
-      measure: meta.legislationType && meta.legislationNumber ? `${meta.legislationType} ${meta.legislationNumber}` : null,
+      question: read.question,
+      result: read.result,
+      measure: read.measure,
       sourceUrl: `https://clerk.house.gov/Votes/${SESSION_YEAR}${next}`,
     };
     for (const m of results) {
-      // The members payload carries bioguideID; fall back to nothing rather
+      // Both sources carry the bioguide id; fall back to nothing rather
       // than a name guess, House last names collide too often.
-      const id = m.bioguideID || m.bioguideId;
+      const id = m.id;
       if (!id) { skipped.push(next); continue; }
       // Not seated in the House on the roster yet: keep the vote for later
       // (see HOUSE_HELD_SEED above) instead of dropping it.
@@ -348,7 +427,7 @@ async function crawlHouseVotes(members, maxVotes, left) {
     processed++;
   }
 
-  return { processed, cursor, stopped, positionErrors, unmatchedRows: skipped.length, heldSeeded: seeded, heldReleased: held.released, heldMembers: held.members };
+  return { processed, cursor, stopped, sources, positionErrors, unmatchedRows: skipped.length, heldSeeded: seeded, heldReleased: held.released, heldMembers: held.members };
 }
 
 // ---- senate ----
@@ -583,13 +662,14 @@ async function crawlWalls(members, maxMembers, left) {
   for (const { bioguide_id } of stale) {
     if (left() < 6000) break;
     const url = `https://api.congress.gov/v3/member/${bioguide_id}/sponsored-legislation?format=json&limit=6&api_key=${CONGRESS_API_KEY}`;
-    const r = await fetch(url);
+    const r = await timedFetch(url, {}, left);
+    if (!r) break; // too slow today; this member stays first in line
     if (!r.ok) {
       // A member with no sponsored legislation record is fine; only stop on
       // hard failures so one bad id cannot wedge the crawl forever.
       if (r.status !== 404) throw new Error(`congress.gov ${r.status} on member ${bioguide_id}`);
     } else {
-      const data = await r.json();
+      const data = JSON.parse(r.body);
       for (const bill of data.sponsoredLegislation || []) {
         const slug = BILL_SLUGS[(bill.type || "").replace(/\./g, "").toUpperCase()];
         if (!slug || !bill.number || !bill.congress || !bill.title) continue;

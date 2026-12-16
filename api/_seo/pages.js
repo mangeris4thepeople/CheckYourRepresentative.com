@@ -480,7 +480,7 @@ ${m.photo_url ? `<img src="${esc(m.photo_url)}" alt="Official portrait of ${esc(
   const record = stats ? `<section class="card"><h2>${esc(possessive(name))} voting record and attendance</h2>
 <p class="sub">Roll call votes on file here for the ${SESSION_LABEL}${stats.last_vote_date ? `, through ${esc(fmtDate(stats.last_vote_date))}` : ""}.</p>
 <div class="prose"><p>${esc(hon)} ${esc(m.last_name)} cast <strong>${num(stats.votes_cast)}</strong> of <strong>${num(stats.votes_total)}</strong> recorded votes, a participation rate of <strong>${att}%</strong>, and missed ${num(stats.votes_missed)}. Of the votes cast, ${num(stats.yes_votes)} were yes and ${num(stats.no_votes)} were no${Number(stats.present_votes) > 0 ? `, with ${num(stats.present_votes)} recorded as present` : ""}.</p></div>
-<p class="src">Source: ${m.chamber === "senate" ? `<a href="https://www.senate.gov/legislative/votes_new.htm" rel="noopener">Senate.gov roll call votes</a>` : `<a href="https://clerk.house.gov/Votes" rel="noopener">Clerk of the House roll call votes</a> via Congress.gov`}. <a href="/roll-calls">See every roll call with every name attached</a>.</p></section>` : "";
+<p class="src">Source: ${m.chamber === "senate" ? `<a href="https://www.senate.gov/legislative/votes_new.htm" rel="noopener">Senate.gov roll call votes</a>` : `<a href="https://clerk.house.gov/Votes" rel="noopener">Clerk of the House roll call votes</a>`}. <a href="/roll-calls">See every roll call with every name attached</a>.</p></section>` : "";
 
   // Each position exactly as the roll call records it, with the official page.
   const latestVotes = positions.length ? `<section class="card"><h2>${esc(possessive(name))} latest roll call votes</h2>
@@ -488,7 +488,7 @@ ${m.photo_url ? `<img src="${esc(m.photo_url)}" alt="Official portrait of ${esc(
 <div class="scroll"><table><thead><tr><th>Date</th><th>Roll call</th><th>Question</th><th>Measure</th><th>Result</th><th>Vote</th></tr></thead><tbody>
 ${positions.map((v) => `<tr><td>${esc(v.vote_date ? fmtDate(v.vote_date) : "")}</td><td><a href="${esc(v.source_url)}" rel="noopener">${esc(String(v.roll))}</a></td><td>${esc(v.question || "")}</td><td>${esc(v.measure || "")}</td><td>${esc(v.result || "")}</td><td><strong>${esc(v.vote_cast || "")}</strong></td></tr>`).join("")}
 </tbody></table></div>
-<p class="src">Source: ${m.chamber === "senate" ? "Senate.gov roll call votes" : "Clerk of the House roll call votes via Congress.gov"}. Each roll call number links to the official record.</p></section>` : "";
+<p class="src">Source: ${m.chamber === "senate" ? "Senate.gov roll call votes" : "Clerk of the House roll call votes"}. Each roll call number links to the official record.</p></section>` : "";
 
   const moneySection = totals.length ? `<section class="card"><h2>Campaign money</h2>
 <p class="sub">Totals on file with the Federal Election Commission for ${esc(possessive(name))} campaign, by two-year cycle.</p>
