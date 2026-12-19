@@ -558,6 +558,10 @@ async function summarizedBills() {
   return rows.sort((a, b) => String(isoDate(b.action_date) || "").localeCompare(String(isoDate(a.action_date) || "")));
 }
 
+// Official floor schedules, published by each chamber.
+const HOUSE_FLOOR_URL = "https://docs.house.gov/floor/";
+const SENATE_FLOOR_URL = "https://www.senate.gov/legislative/schedule/floor_schedule.htm";
+
 export async function billsIndex() {
   const [rows, countRows] = await Promise.all([
     summarizedBills(),
@@ -573,18 +577,49 @@ export async function billsIndex() {
   const items = rows.map((b) => `<li><a href="${billPath(b.id)}"><strong>${esc(billLabel(b))}: ${esc(clip(clean(b.title), 150))}</strong></a>
 <div class="meta">Latest action${b.action_date ? ` (${esc(fmtDate(b.action_date))})` : ""}: ${esc(clip(clean(b.latest_action), 170))}</div></li>`).join("");
 
+  // "This week": bills on this page whose latest Congress.gov action is dated
+  // in the last 7 days. Nothing is inferred; the floor schedules themselves
+  // are linked from the House and Senate, which publish them.
+  const cutoff = isoDate(new Date(Date.now() - 6 * 86400000));
+  const recent = rows.filter((b) => (isoDate(b.action_date) || "") >= cutoff);
+  const recentList = recent.length
+    ? `<ul class="list">${recent.map((b) => `<li><a href="${billPath(b.id)}"><strong>${esc(billLabel(b))}</strong></a>: ${esc(clip(clean(b.latest_action), 170))} (${esc(fmtDate(b.action_date))})</li>`).join("")}</ul>`
+    : `<p>None of the bills with a page here has a new official action dated in the last 7 days.</p>`;
+  const weekSection = `<section class="card"><h2>Bills with new action in Congress this week</h2>
+<p class="sub">Bills with their own page here whose latest official action on Congress.gov is dated in the last 7 days.</p>
+${recentList}
+<p>The bills to be considered on the House floor each week are listed by the House on its official <a href="${HOUSE_FLOOR_URL}" rel="noopener">Bills This Week</a> page. The Senate publishes its <a href="${SENATE_FLOOR_URL}" rel="noopener">floor schedule</a> on senate.gov.</p></section>`;
+  const faq = [
+    ["Which bills are getting a vote in Congress this week?",
+      `The House lists the bills scheduled for floor consideration each week on its official Bills This Week page (docs.house.gov/floor), and the Senate posts its floor schedule on senate.gov. On this page, ${recent.length === 1 ? "1 bill has" : `${recent.length} bills have`} a new official action dated in the last 7 days.`],
+    ["Where does the status of each bill come from?",
+      "Each status is the latest action recorded for the bill on Congress.gov, the official website for federal legislation, and it is refreshed daily."],
+    ["How can I see how my representative voted on a bill?",
+      "Member pages here list up to 10 of the member's most recent roll call votes on file, each linked to the official record from the Clerk of the House or senate.gov, and the Roll Calls page shows how every member voted on recent House and Senate roll calls."],
+  ];
+  const faqSection = `<section class="card"><h2>Questions people ask about bills in Congress</h2>
+<dl class="faq">${faq.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>
+<p class="src">Sources: <a href="${HOUSE_FLOOR_URL}" rel="noopener">House of Representatives, Bills This Week</a>; <a href="${SENATE_FLOOR_URL}" rel="noopener">U.S. Senate floor schedule</a>; <a href="https://www.congress.gov/" rel="noopener">Congress.gov</a>.</p></section>`;
+
   return page({
     title, description, path: "/bills", active: "bills",
     crumbs: [["Home", "/"], ["Bills", "/bills"]],
     schema: [{
       "@context": "https://schema.org", "@type": "CollectionPage", name: "Bills in the 119th Congress",
       url: `${ORIGIN}/bills`, description, isPartOf: { "@type": "WebSite", name: SITE, url: ORIGIN },
+    }, {
+      "@context": "https://schema.org", "@type": "FAQPage",
+      mainEntity: faq.map(([q, a]) => ({
+        "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a },
+      })),
     }],
     hero: `<p class="kicker">119th Congress</p>
 <h1>Bills in Congress</h1>
 <p class="lede">Where each bill stands right now, from the official record.${total ? ` The tool tracks ${num(total)} active bills; ${rows.length} have their own page below.` : ""} Each page shows the official summary by the Congressional Research Service when Congress.gov has published one.</p>
 <div class="hero-actions"><a class="btn btn-gold" href="/vote">Vote on bills</a><a class="btn btn-light" href="/?tab=allbills">Search every active bill</a></div>`,
-    body: `<section class="card"><h2>Bills with their own page</h2><p class="sub">Most recent action first. Status comes from Congress.gov and refreshes daily.</p><ul class="list">${items}</ul></section>
+    body: `${weekSection}
+<section class="card"><h2>Bills with their own page</h2><p class="sub">Most recent action first. Status comes from Congress.gov and refreshes daily.</p><ul class="list">${items}</ul></section>
+${faqSection}
 ${cta("Your position belongs on the record", "Support, oppose, or undecided: cast your position before the floor vote and see how your district lines up.", "/vote", "Vote on bills", "/accountability", "Accountability Matrix")}`,
   });
 }
