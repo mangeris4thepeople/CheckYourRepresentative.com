@@ -10,6 +10,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import ExplainerBanner from "./marketing/ExplainerBanner.jsx";
+import SocialLinks from "./SocialLinks.jsx";
 import LandingNav from "./marketing/LandingNav.jsx";
 import ContactUsForm from "./ContactUsForm.jsx";
 
@@ -332,6 +333,7 @@ export default function Landing({ onEnter, onNavigate }) {
                           border: "1px solid rgba(255,255,255,.3)", borderRadius: 12, padding: "6px 10px" }}>
               Published by We The People Inc. · Not affiliated with any political party
             </div>
+            <SocialLinks style={{ marginTop: 16 }} />
           </div>
           <div style={{ flex: "1 1 360px", minWidth: 0, background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.14)",
                         borderRadius: 18, padding: 20 }}>

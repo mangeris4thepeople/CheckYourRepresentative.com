@@ -19,6 +19,7 @@ import ConstituentsDirectory from "./components/ConstituentsDirectory.jsx";
 import RollCallExplorer from "./components/RollCallExplorer.jsx";
 import ContextualHelp from "./components/ContextualHelp.jsx";
 import ContactUsForm from "./components/ContactUsForm.jsx";
+import SocialLinks from "./components/SocialLinks.jsx";
 import Home from "./components/Home.jsx";
 import "./styles/theme.css";
 import SiteTutorialPage, { FirstRunTutorial } from "./components/marketing/SiteTutorial.jsx";
@@ -418,6 +419,7 @@ export default function App() {
             <div style={{ fontSize: 13, lineHeight: 1.7, color: "#AFC0E2" }}>
               Non-partisan voter education. Bill data from Congress.gov, campaign finance from the FEC, spending from USASpending and the Census Bureau.
             </div>
+            <SocialLinks style={{ marginTop: 16 }} />
             <div style={{ marginTop: 14, display: "inline-block", fontSize: 13, fontWeight: 700, color: "#fff",
                           border: "1px solid rgba(255,255,255,.3)", borderRadius: 8, padding: "6px 10px" }}>
               Published by We The People Inc.

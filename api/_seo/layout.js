@@ -10,6 +10,7 @@
 // House style: no em dashes or en dashes anywhere.
 // =============================================================================
 import { ORIGIN, SITE, esc, jsonLd } from "./util.js";
+import { SOCIAL_LINKS } from "../../src/content/social.js";
 
 const CSS = `
 :root{--navy:#0E2A6B;--navy2:#16388A;--blue:#2563EB;--sky:#E8F0FF;--red:#E0313F;--gold:#F5B82E;--gold-soft:#FFF6DD;--green:#16A34A;--ink:#0F172A;--muted:#5B6578;--line:#E2E8F0;--bg:#F6F8FC;--radius:16px;--shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.06);--shadow-lg:0 2px 6px rgba(15,23,42,.06),0 22px 48px rgba(14,42,107,.14);--sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--display:"Fraunces","Inter",Georgia,serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace;--grad:linear-gradient(120deg,#0E2A6B 0%,#2563EB 55%,#E0313F 115%)}
@@ -116,6 +117,7 @@ footer{background:#0B1B44;color:#DCE4F5}
 .foot a{font-size:13.5px;font-weight:600;color:#fff;opacity:.85;text-decoration:none}
 .foot a:hover{opacity:1;text-decoration:underline}
 .foot p{font-size:13px;line-height:1.7;color:#AFC0E2;margin:0;max-width:560px}
+.foot .social{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0 0}@media(max-width:480px){.foot .social span{flex-basis:100%}}.foot .social span{font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#FFE29A}.foot .social a{opacity:1;border:1px solid rgba(201,162,39,.55);border-radius:999px;padding:5px 12px}.foot .social a:hover{background:rgba(201,162,39,.16);text-decoration:none}
 .paid{margin-top:14px;display:inline-block;font-size:13px;font-weight:700;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:6px 10px}
 @media (max-width:980px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){.top-in{padding:10px 14px;gap:10px}.brand b{font-size:17px}.brand i{display:none}.brand img{width:36px;height:36px}.btn{padding:8px 13px;font-size:13px}.hide-sm{display:none!important}.hero-in{padding:30px 16px 68px}main{padding:0 14px 48px}.card{padding:18px}.g2,.g3{grid-template-columns:1fr}.who img{width:104px;height:127px}.nav{padding:0 10px 8px}.nav a{font-size:13px;padding:7px 12px}}
@@ -219,6 +221,7 @@ ${body}
 <a href="/privacy">Privacy</a>
 </nav>
 <p>Non-partisan voter education. Bill data from Congress.gov, campaign finance from the FEC, spending from USASpending and the Census Bureau. Every figure on this page links to its public source.</p>
+${SOCIAL_LINKS.length ? `<nav class="social" aria-label="Follow Check Your Representative"><span>Follow the record</span>${SOCIAL_LINKS.map(l => `<a href="${l.href}" rel="noopener me" target="_blank">${l.label}</a>`).join("")}</nav>` : ""}
 <div class="paid">Published by We The People Inc.</div>
 </div>
 </div>
