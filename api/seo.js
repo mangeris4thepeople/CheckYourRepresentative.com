@@ -23,12 +23,15 @@ import {
   congressIndex, statePage, loadMember, memberPage, billsIndex, billPage, urlInventory,
 } from "./_seo/pages.js";
 import { ORIGIN, memberPath, stateFromSlug, statePath, parseBillId, billPath, esc } from "./_seo/util.js";
+import { readCopy, saveCopy, isFresh } from "./_seo/store.js";
 
 // IndexNow ownership key. Public by design: the same value is served at
 // /<key>.txt (public/) so search engines can confirm the site sent the ping.
 const INDEXNOW_KEY = "33c5eeb6223427f5c9b7ad0bdf00cd28";
 
 const PAGE_CACHE = "public, max-age=0, s-maxage=21600, stale-while-revalidate=604800";
+
+const SITEMAP_CACHE = "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400";
 
 function html(res, status, body, cache = PAGE_CACHE) {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -42,6 +45,23 @@ function redirect(res, to) {
   return res.status(308).send("");
 }
 
+// Serves a saved copy (api/_seo/store.js). A stale one is held at the edge for
+// minutes only, so the live page returns soon after the database does.
+function sendCopy(res, copy, stale) {
+  res.setHeader("Content-Type", copy.type);
+  res.setHeader("Cache-Control", stale ? "public, max-age=0, s-maxage=300"
+    : copy.type.startsWith("application/xml") ? SITEMAP_CACHE : PAGE_CACHE);
+  return res.status(200).send(copy.body);
+}
+
+// The saved copy's name, or null for requests that are not a public page.
+// Only canonical addresses are saved, because only 200 responses are.
+function copyName(op, query) {
+  if (["sitemap", "congress", "bills"].includes(op)) return op;
+  const id = String({ state: query.state, member: query.slug, bill: query.id }[op] || "");
+  return /^[A-Za-z0-9-]{1,120}$/.test(id) ? `${op}:${id}` : null;
+}
+
 export default async function handler(req, res) {
   const op = String(req.query.op || "");
   if (!hasDb) {
@@ -49,13 +69,22 @@ export default async function handler(req, res) {
     return res.status(503).send("Database not configured");
   }
 
+  const name = copyName(op, req.query);
+  const copy = name ? await readCopy(name) : null;
+  // The sitemap follows its own one hour edge cache; pages reuse the copy.
+  if (isFresh(copy, op === "sitemap" ? 3600 * 1000 : undefined)) return sendCopy(res, copy, false);
+  const page = async (body) => {
+    await saveCopy(name, "text/html; charset=utf-8", body);
+    return html(res, 200, body);
+  };
+
   try {
     if (op === "sitemap") return await sitemap(res);
     if (op === "indexnow") return await indexNow(req, res);
 
     if (op === "congress") {
       const out = await congressIndex();
-      return out ? html(res, 200, out) : html(res, 404, notFound());
+      return out ? await page(out) : html(res, 404, notFound());
     }
 
     if (op === "state") {
@@ -64,7 +93,7 @@ export default async function handler(req, res) {
       // /congress/co and /congress/CO both land on /congress/colorado.
       if (String(req.query.state) !== statePath(code).split("/").pop()) return redirect(res, statePath(code));
       const out = await statePage(code);
-      return out ? html(res, 200, out) : html(res, 404, notFound("No members on file for that state."));
+      return out ? await page(out) : html(res, 404, notFound("No members on file for that state."));
     }
 
     if (op === "member") {
@@ -78,10 +107,10 @@ export default async function handler(req, res) {
       if (!member) return html(res, 404, notFound("That member is not currently serving, or the link is out of date."));
       const canonical = memberPath(member);
       if (`/rep/${slug}` !== canonical) return redirect(res, canonical);
-      return html(res, 200, await memberPage(member));
+      return await page(await memberPage(member));
     }
 
-    if (op === "bills") return html(res, 200, await billsIndex());
+    if (op === "bills") return await page(await billsIndex());
 
     if (op === "bill") {
       const ref = parseBillId(req.query.id);
@@ -89,16 +118,20 @@ export default async function handler(req, res) {
       if (String(req.query.id) !== ref.id) return redirect(res, billPath(ref.id));
       const out = await billPage(ref);
       if (!out) return html(res, 404, notFound("That bill is not on file."));
-      // If Congress.gov did not answer, cache for minutes, not hours.
-      return html(res, 200, out.html, out.complete ? PAGE_CACHE : "public, max-age=0, s-maxage=300");
+      // If Congress.gov did not answer, cache for minutes, not hours, and
+      // do not save the partial page over a complete one.
+      return out.complete ? await page(out.html) : html(res, 200, out.html, "public, max-age=0, s-maxage=300");
     }
 
     return html(res, 404, notFound());
   } catch (err) {
     console.error("seo:", op, err);
+    if (copy) return sendCopy(res, copy, true);
+    // 503 with Retry-After tells search engines the outage is temporary.
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Retry-After", "3600");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.status(500).send(notFound("The record could not be loaded just now. Please try again in a minute."));
+    return res.status(503).send(notFound("The record could not be loaded just now. Please try again in a minute."));
   }
 }
 
@@ -110,8 +143,9 @@ async function sitemap(res) {
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ""}<changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`).join("\n")}
 </urlset>`;
+  await saveCopy("sitemap", "application/xml; charset=utf-8", body);
   res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400");
+  res.setHeader("Cache-Control", SITEMAP_CACHE);
   return res.status(200).send(body);
 }
 
