@@ -38,6 +38,7 @@ import syncRepspace from "./_handlers/sync-repspace.js";
 import syncRepspaceActivity from "./_handlers/sync-repspace-activity.js";
 import importRetention from "./_handlers/import-retention.js";
 import testEmail from "./_handlers/test-email.js";
+import refreshCopies from "./_handlers/refresh-copies.js";
 
 const OPS = {
   "daily-report": dailyReport,
@@ -63,6 +64,7 @@ const OPS = {
   "sync-repspace-activity": syncRepspaceActivity,
   "import-retention": importRetention,
   "test-email": testEmail,
+  "refresh-copies": refreshCopies,
 };
 
 function isAuthorized(req) {

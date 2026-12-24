@@ -16,6 +16,12 @@ import matrix from "./_handlers/matrix.js";
 import tally from "./_handlers/tally.js";
 import stats from "./_handlers/stats.js";
 import pulse from "./_handlers/pulse.js";
+import { withCopy } from "./_seo/store.js";
+
+// The home page counters refresh every few hours, not on every visit. Both
+// handlers answer 200 with empty numbers when the database is down, so a
+// copy is saved only when the bill count is real.
+const COUNTER_MS = 6 * 3600 * 1000;
 
 const OPS = {
   "bill-detail": billDetail,
@@ -24,8 +30,8 @@ const OPS = {
   "rollcall": rollcall,
   "matrix": matrix,
   "tally": tally,
-  "stats": stats,
-  "pulse": pulse,
+  "stats": withCopy(stats, { nameFor: () => "stats", isGood: (b) => b.totalBills > 0, freshMs: COUNTER_MS }),
+  "pulse": withCopy(pulse, { nameFor: () => "pulse", isGood: (b) => b.counts?.bills > 0, freshMs: COUNTER_MS }),
 };
 
 export default async function handler(req, res) {

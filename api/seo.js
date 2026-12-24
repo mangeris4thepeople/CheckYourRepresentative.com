@@ -71,8 +71,8 @@ export default async function handler(req, res) {
 
   const name = copyName(op, req.query);
   const copy = name ? await readCopy(name) : null;
-  // The sitemap follows its own one hour edge cache; pages reuse the copy.
-  if (isFresh(copy, op === "sitemap" ? 3600 * 1000 : undefined)) return sendCopy(res, copy, false);
+  // req.rebuild is set only in process, by the daily batch.
+  if (!req.rebuild && isFresh(copy)) return sendCopy(res, copy, false);
   const page = async (body) => {
     await saveCopy(name, "text/html; charset=utf-8", body);
     return html(res, 200, body);

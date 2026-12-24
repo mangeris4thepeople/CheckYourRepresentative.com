@@ -16,6 +16,7 @@ import snap from "./_handlers/snap.js";
 import medicaid from "./_handlers/medicaid.js";
 import moneyMap from "./_handlers/money-map.js";
 import reportCard from "./_handlers/report-card.js";
+import { withCopy } from "./_seo/store.js";
 
 const OPS = {
   "representative-detail": representativeDetail,
@@ -33,7 +34,12 @@ const OPS = {
   "medicaid-national": medicaid,
   "medicaid-state-detail": medicaid,
   "money-map": moneyMap,
-  "report-card": reportCard,
+  // By member id only; the daily batch keeps these copies current.
+  "report-card": withCopy(reportCard, {
+    nameFor: (req) => /^[A-Z]\d{6}$/.test(String(req.query.bioguide || ""))
+      ? `report-card:${req.query.bioguide}` : null,
+    isGood: (b) => b.ready === true,
+  }),
 };
 
 export default async function handler(req, res) {

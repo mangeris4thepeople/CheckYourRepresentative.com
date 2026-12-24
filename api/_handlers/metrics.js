@@ -15,6 +15,7 @@
 // conversion funnel needs.
 // =============================================================================
 import { sql, hasDb } from "../_db.js";
+import { readValue, saveValue } from "../_seo/store.js";
 
 // Metrics a browser may increment. vote_cast and new_account are NOT here
 // on purpose: they only ever increment server side inside the vote and
@@ -27,6 +28,38 @@ const ALLOWED = new Set([
   "signin_request",
   "signin_complete",
 ]);
+
+// Browser ticks that wait in the cache and reach the database once a day.
+// Writing each one directly woke the database for every visit, crawlers
+// included. Two ticks landing together can count once; these counters are
+// approximate already.
+const BUFFERED = new Set(["visit", "walkthrough_dismissed", "vote_intent"]);
+const BUFFER = "visit-buffer";
+
+async function bufferMetric(name) {
+  const key = `${new Date().toISOString().slice(0, 10)}|${name}`;
+  const buf = (await readValue(BUFFER)) || {};
+  buf[key] = (buf[key] || 0) + 1;
+  await saveValue(BUFFER, buf);
+}
+
+export async function flushVisits() {
+  const buf = await readValue(BUFFER);
+  if (!buf || !Object.keys(buf).length) return;
+  await ensureSchema();
+  for (const [key, n] of Object.entries(buf)) {
+    const [day, metric] = key.split("|");
+    await sql`
+      INSERT INTO site_metrics (day, metric, count)
+      VALUES (${day}, ${metric}, ${n})
+      ON CONFLICT (day, metric) DO UPDATE SET count = site_metrics.count + ${n}`;
+    // Remove only what was written, keeping ticks that arrived meanwhile.
+    const now = (await readValue(BUFFER)) || {};
+    now[key] = (now[key] || 0) - n;
+    if (now[key] <= 0) delete now[key];
+    await saveValue(BUFFER, now);
+  }
+}
 
 export async function bumpMetric(name) {
   // Shared with the auth handlers for server side counts; never throws,
@@ -49,7 +82,8 @@ export default async function handler(req, res) {
       if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
       const m = String(req.query.m || "").trim();
       if (!ALLOWED.has(m)) return res.status(400).json({ error: "unknown metric" });
-      await bumpMetric(m);
+      if (BUFFERED.has(m)) await bufferMetric(m);
+      else await bumpMetric(m);
       return res.status(200).json({ ok: true });
     }
 

@@ -113,6 +113,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron?op=refresh-copies",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/cron?op=daily-report",
       "schedule": "0 11 * * *"
     },

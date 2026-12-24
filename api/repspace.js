@@ -7,10 +7,15 @@
 import members from "./_handlers/repspace-members.js";
 import profile from "./_handlers/repspace-profile.js";
 import addressLookup from "./_handlers/repspace-address.js";
+import { withCopy } from "./_seo/store.js";
 
 const OPS = {
   "members": members,
-  "profile": profile,
+  "profile": withCopy(profile, {
+    nameFor: (req) => /^[A-Z]\d{6}$/.test(String(req.query.bioguide || ""))
+      ? `repspace:${req.query.bioguide}` : null,
+    isGood: (b) => b.ready === true,
+  }),
   "address-lookup": addressLookup,
 };
 
