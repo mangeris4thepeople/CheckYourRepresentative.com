@@ -198,7 +198,7 @@
     },
     {
       "path": "/api/seo?op=indexnow",
-      "schedule": "15 15 * * *"
+      "schedule": "15 15 * * 1"
     }
   ]
 }
