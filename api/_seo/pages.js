@@ -852,8 +852,8 @@ ${cta("Tell your representative where you stand", "Record your position on this 
 // URL inventory shared by the sitemap and the IndexNow submitter
 // =============================================================================
 const STATIC_URLS = [
-  ["/", "daily", "1.0"], ["/congress", "daily", "0.9"], ["/bills", "daily", "0.9"],
-  ["/vote", "daily", "0.8"], ["/accountability", "daily", "0.8"], ["/roll-calls", "daily", "0.8"],
+  ["/", "weekly", "1.0"], ["/congress", "weekly", "0.9"], ["/bills", "weekly", "0.9"],
+  ["/vote", "weekly", "0.8"], ["/accountability", "weekly", "0.8"], ["/roll-calls", "weekly", "0.8"],
   ["/follow-the-money", "weekly", "0.8"], ["/constituents", "weekly", "0.5"],
   ["/about", "monthly", "0.6"], ["/how-it-works", "monthly", "0.6"], ["/benefits", "monthly", "0.5"],
   ["/tutorial", "monthly", "0.5"], ["/welcome", "monthly", "0.5"],
@@ -893,7 +893,7 @@ export async function urlInventory() {
     });
   }
   for (const m of members) {
-    urls.push({ loc: ORIGIN + `/rep/${memberSlug(m)}`, changefreq: "daily", priority: "0.8", lastmod: memberMod(m) });
+    urls.push({ loc: ORIGIN + `/rep/${memberSlug(m)}`, changefreq: "weekly", priority: "0.8", lastmod: memberMod(m) });
   }
   for (const b of bills) {
     urls.push({ loc: ORIGIN + billPath(b.id), changefreq: "weekly", priority: "0.6", lastmod: billMod(b) });
