@@ -23,7 +23,7 @@ import {
   congressIndex, statePage, loadMember, memberPage, billsIndex, billPage, urlInventory,
 } from "./_seo/pages.js";
 import { ORIGIN, memberPath, stateFromSlug, statePath, parseBillId, billPath, esc } from "./_seo/util.js";
-import { readCopy, saveCopy, isFresh } from "./_seo/store.js";
+import { readCopy, saveCopy, isFresh, crawlerCanUse, CRAWLER_CACHE } from "./_seo/store.js";
 
 // IndexNow ownership key. Public by design: the same value is served at
 // /<key>.txt (public/) so search engines can confirm the site sent the ping.
@@ -47,9 +47,9 @@ function redirect(res, to) {
 
 // Serves a saved copy (api/_seo/store.js). A stale one is held at the edge for
 // minutes only, so the live page returns soon after the database does.
-function sendCopy(res, copy, stale) {
+function sendCopy(res, copy, stale, cache) {
   res.setHeader("Content-Type", copy.type);
-  res.setHeader("Cache-Control", stale ? "public, max-age=0, s-maxage=300"
+  res.setHeader("Cache-Control", cache ? cache : stale ? "public, max-age=0, s-maxage=300"
     : copy.type.startsWith("application/xml") ? SITEMAP_CACHE : PAGE_CACHE);
   return res.status(200).send(copy.body);
 }
@@ -73,6 +73,7 @@ export default async function handler(req, res) {
   const copy = name ? await readCopy(name) : null;
   // req.rebuild is set only in process, by the daily batch.
   if (!req.rebuild && isFresh(copy)) return sendCopy(res, copy, false);
+  if (!req.rebuild && crawlerCanUse(req, copy)) return sendCopy(res, copy, false, CRAWLER_CACHE);
   const page = async (body) => {
     await saveCopy(name, "text/html; charset=utf-8", body);
     return html(res, 200, body);
