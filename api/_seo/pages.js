@@ -772,7 +772,9 @@ export async function billPage(ref) {
   const head = `${label}, ${officialTitle}.`;
   const intro = facts?.introduced && sponsor ? `Introduced ${fmtDate(facts.introduced)} by ${sponsor}.` : "";
   const endStop = (t) => (/[.!?]$/.test(t) ? t : `${t}.`);
-  const latest = endStop(`Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`);
+  const latest = clean(b.latest_action)
+    ? endStop(`Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`)
+    : "";
   const recordDesc = [[head, intro, latest], [head, latest], [head, intro]]
     .map((parts) => parts.filter(Boolean).join(" "))
     .find((t) => t.length <= DESC_MAX) || clip(`${head} ${latest}`);
