@@ -771,11 +771,21 @@ export async function billPage(ref) {
   // that fits wins; if none fits, the old clipped form is used.
   const head = `${label}, ${officialTitle}.`;
   const intro = facts?.introduced && sponsor ? `Introduced ${fmtDate(facts.introduced)} by ${sponsor}.` : "";
-  const latest = `Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`;
+  const endStop = (t) => (/[.!?]$/.test(t) ? t : `${t}.`);
+  const latest = endStop(`Latest action${b.action_date ? ` (${fmtDate(b.action_date)})` : ""}: ${clean(b.latest_action)}`);
   const recordDesc = [[head, intro, latest], [head, latest], [head, intro]]
     .map((parts) => parts.filter(Boolean).join(" "))
     .find((t) => t.length <= DESC_MAX) || clip(`${head} ${latest}`);
-  const description = lead ? clip(`${label}, ${officialTitle}. ${lead}`) : recordDesc;
+  const baseDesc = lead ? clip(`${label}, ${officialTitle}. ${lead}`) : recordDesc;
+  // Short descriptions (under 110 characters) are filled out with whole
+  // sentences from the same Congress.gov bill record, never with new claims.
+  const extraDesc = [
+    lead ? "" : intro,
+    facts?.policyArea ? `Policy area: ${facts.policyArea}.` : "",
+    facts?.cosponsors > 0 ? `Cosponsors: ${num(facts.cosponsors)}.` : "",
+    "Bill record and status from Congress.gov.",
+  ].filter((t) => t && !baseDesc.includes(t));
+  const description = baseDesc.length < 110 ? fitSentences([baseDesc, ...extraDesc]) : baseDesc;
 
   const tally = { support: 0, oppose: 0, undecided: 0 };
   for (const r of tallyRows) if (r.position in tally) tally[r.position] = r.n;
