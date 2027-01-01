@@ -257,7 +257,7 @@ export async function statePage(code) {
     crumbs: [["Home", "/"], ["Congress", "/congress"], [name, path]],
     schema,
     hero: `<p class="kicker">119th Congress</p>
-<h1>${esc(name)} in Congress</h1>
+<h1>${isState ? `${esc(name)} Senators and Representatives in Congress` : `${esc(name)} in Congress`}</h1>
 <p class="lede">${esc(possessive(name))} delegation: ${esc(parts.join(" and "))}. Open any member for attendance, campaign money, donors, committees and sponsored bills.</p>
 <div class="hero-actions"><a class="btn btn-gold" href="/">Find my district by address</a><a class="btn btn-light" href="/congress">All states</a></div>`,
     body: `${sens.length ? `<section class="card"><h2>U.S. Senators for ${esc(name)}</h2><p class="sub">Senators represent the whole state.</p><div class="grid g2">${sens.map(memberCard).join("")}</div></section>` : ""}
