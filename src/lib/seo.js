@@ -93,7 +93,7 @@ export const ROUTE_META = {
     title: `Site Tutorial | ${SITE}`,
     description:
       "A step by step walkthrough of every section of the site, from finding your district " +
-      "to following the money.",
+      "to following the money. Setup takes about a minute.",
   },
   howitworks: {
     path: "/how-it-works",
